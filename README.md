@@ -65,6 +65,6 @@ go vet ./...
 
 The integration tests use temporary homes and pseudoterminals. Tests for each shell skip when that shell is unavailable.
 
-See [performance benchmarks](docs/benchmarks.md) for the baseline, reproduction commands and a comparison with the Rust port in `rust/`, or [the project plan](PLAN.md) for the roadmap.
+See [performance benchmarks](docs/benchmarks.md) for the baseline, reproduction commands and comparisons with the Rust and Zig ports in `rust/` and `zig/`, or [the project plan](PLAN.md) for the roadmap.
 
 The name comes from the Dragoon job in Final Fantasy and its Jump ability.
