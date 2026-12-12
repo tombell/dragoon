@@ -1,3 +1,7 @@
+<p align="center">
+    <img src="docs/dragoon.png" alt="Dragoon" width="600">
+</p>
+
 # Dragoon
 
 Jump to directories you've visited in Fish. Dragoon learns from `cd`, ranks matches by frequency and recency, and ships its own interactive picker in one Go binary. It runs without fzf or zoxide.
