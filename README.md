@@ -10,11 +10,11 @@ Jump to directories you've visited in Fish, Bash or Zsh. Dragoon learns from `cd
 
 With Go 1.26 or newer, run `go install ./cmd/dragoon` from the repository root and make sure your Go binary directory is on PATH. Run the line for your shell to try Dragoon now. Add it to the listed file for new interactive sessions.
 
-| Shell | Startup file | Initialization |
-| --- | --- | --- |
-| Fish 4 | `~/.config/fish/config.fish` inside `if status is-interactive` | `dragoon init fish \| source` |
-| Bash 4.4+ | `~/.bashrc` | `eval "$(dragoon init bash)"` |
-| Zsh | `~/.zshrc` | `eval "$(dragoon init zsh)"` |
+| Shell     | Startup file                                                   | Initialization                |
+| --------- | -------------------------------------------------------------- | ----------------------------- |
+| Fish 4    | `~/.config/fish/config.fish` inside `if status is-interactive` | `dragoon init fish \| source` |
+| Bash 4.4+ | `~/.bashrc`                                                    | `eval "$(dragoon init bash)"` |
+| Zsh       | `~/.zshrc`                                                     | `eval "$(dragoon init zsh)"`  |
 
 For Zsh completion, place the line after `compinit`. If your configuration doesn't already run it, add `autoload -Uz compinit && compinit` first.
 
@@ -26,14 +26,14 @@ Dragoon skips shortcuts already taken by commands, functions, aliases or Fish ab
 
 Visit a few directories with `cd`, then try these commands.
 
-| Command | Also works as | What it does |
-| --- | --- | --- |
-| `d api` | `z api`, `dragoon api` | Jump to the best match for `api` |
-| `d work api` | `z work api` | Match `work` followed by `api` in the path |
-| `di` | `zi`, `dragoon -i` | Pick from recorded directories |
-| `di api` | `zi api`, `dragoon -i api` | Start the picker with matching directories |
-| `d -` | `z -`, `dragoon -` | Go back |
-| `d` | `z`, `dragoon` | Go home |
+| Command      | Also works as              | What it does                               |
+| ------------ | -------------------------- | ------------------------------------------ |
+| `d api`      | `z api`, `dragoon api`     | Jump to the best match for `api`           |
+| `d work api` | `z work api`               | Match `work` followed by `api` in the path |
+| `di`         | `zi`, `dragoon -i`         | Pick from recorded directories             |
+| `di api`     | `zi api`, `dragoon -i api` | Start the picker with matching directories |
+| `d -`        | `z -`, `dragoon -`         | Go back                                    |
+| `d`          | `z`, `dragoon`             | Go home                                    |
 
 An existing directory takes priority over history. Use `d -- ./edit` to force a literal path. Searches ignore case and match words in order. The final word must reach the last path component, so `d api` matches `work/api` and skips `work/api/tests`.
 
@@ -49,11 +49,11 @@ Dragoon keeps its own history in `$XDG_DATA_HOME/dragoon/history.db`, defaulting
 - `dragoon edit` opens the history editor. Ctrl-W raises the rank, Ctrl-S lowers it, Ctrl-D removes an entry, and Ctrl-R reloads. Changes save immediately. Escape closes the editor. Removing an entry leaves the directory on disk.
 - `dragoon import zoxide /path/to/db.txt` reads a zoxide 0.11 text database into empty Dragoon history. Run it before recording visits if you want to migrate. The source file stays unchanged.
 
-| Environment variable | Effect |
-| --- | --- |
-| `DRAGOON_DATA_DIR` | Set the absolute directory for the history file |
-| `DRAGOON_EXCLUDE_DIRS` | Replace the default home exclusion with colon-separated path patterns. Each `*` matches within one path component. |
-| `DRAGOON_RESOLVE_SYMLINKS` | Set to `1` to record physical paths |
+| Environment variable       | Effect                                                                                                             |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `DRAGOON_DATA_DIR`         | Set the absolute directory for the history file                                                                    |
+| `DRAGOON_EXCLUDE_DIRS`     | Replace the default home exclusion with colon-separated path patterns. Each `*` matches within one path component. |
+| `DRAGOON_RESOLVE_SYMLINKS` | Set to `1` to record physical paths                                                                                |
 
 ## Development
 
