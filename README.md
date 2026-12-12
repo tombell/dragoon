@@ -63,6 +63,8 @@ go test -race ./...
 go vet ./...
 ```
 
-The integration tests use temporary homes and pseudoterminals. Tests for each shell skip when that shell is unavailable. See [the project plan](PLAN.md) for the roadmap.
+The integration tests use temporary homes and pseudoterminals. Tests for each shell skip when that shell is unavailable.
+
+See [performance benchmarks](docs/benchmarks.md) for the baseline and reproduction commands, or [the project plan](PLAN.md) for the roadmap.
 
 The name comes from the Dragoon job in Final Fantasy and its Jump ability.
