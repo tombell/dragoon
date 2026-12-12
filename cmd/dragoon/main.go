@@ -2,6 +2,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -209,16 +210,20 @@ func query(db store.DB, args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	rows := q.Run(entries, time.Now())
-	if len(rows) == 0 && !list {
-		return errors.New("no match found")
-	}
+	var rows []search.Result
 	if interactive {
-		selected, err := picker.Run(rows, nil)
+		ctx, cancel := context.WithCancel(context.Background())
+		selected, err := picker.Pick(q.Stream(ctx, entries, time.Now()))
+		cancel()
 		if err != nil {
 			return err
 		}
 		rows = []search.Result{selected}
+	} else {
+		rows = q.Run(entries, time.Now())
+		if len(rows) == 0 && !list {
+			return errors.New("no match found")
+		}
 	}
 	for _, row := range rows {
 		line := row.Path
@@ -279,6 +284,5 @@ func edit(db store.DB) error {
 	if err != nil {
 		return err
 	}
-	_, err = picker.Run(rows, reload)
-	return err
+	return picker.RunEditor(rows, reload)
 }

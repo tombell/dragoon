@@ -3,6 +3,7 @@ package search
 
 import (
 	"cmp"
+	"context"
 	"os"
 	"slices"
 	"strings"
@@ -52,7 +53,7 @@ func matches(path string, terms []string) bool {
 	return true
 }
 
-func (q Query) Run(entries []store.Entry, now time.Time) []Result {
+func (q Query) ranked(entries []store.Entry, now time.Time) []store.Entry {
 	terms := make([]string, len(q.Words))
 	for i, word := range q.Words {
 		terms[i] = strings.ToLower(word)
@@ -71,18 +72,53 @@ func (q Query) Run(entries []store.Entry, now time.Time) []Result {
 	slices.SortFunc(candidates, func(a, b store.Entry) int {
 		return cmp.Or(cmp.Compare(b.Rank, a.Rank), cmp.Compare(b.Last, a.Last), cmp.Compare(a.Path, b.Path))
 	})
+	return candidates
+}
+
+func isDir(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.IsDir()
+}
+
+func (q Query) Run(entries []store.Entry, now time.Time) []Result {
 	var out []Result
-	for _, e := range candidates {
-		if !q.All {
-			info, err := os.Stat(e.Path)
-			if err != nil || !info.IsDir() {
-				continue
+	q.walk(context.Background(), q.ranked(entries, now), isDir, func(r Result) {
+		out = append(out, r)
+	})
+	return out
+}
+
+// Stream checks directories in rank order. The caller must cancel ctx when
+// the picker exits, including when it selects a result before the scan ends.
+func (q Query) Stream(ctx context.Context, entries []store.Entry, now time.Time) <-chan Result {
+	return q.scan(ctx, q.ranked(entries, now), isDir)
+}
+
+func (q Query) scan(ctx context.Context, candidates []store.Entry, exists func(string) bool) <-chan Result {
+	out := make(chan Result, 256)
+	go func() {
+		defer close(out)
+		q.walk(ctx, candidates, exists, func(row Result) {
+			select {
+			case out <- row:
+			case <-ctx.Done():
 			}
+		})
+	}()
+	return out
+}
+
+func (q Query) walk(ctx context.Context, candidates []store.Entry, exists func(string) bool, yield func(Result)) {
+	for _, e := range candidates {
+		if ctx.Err() != nil {
+			return
 		}
-		out = append(out, Result{e.Path, e.Rank})
+		if !q.All && !exists(e.Path) {
+			continue
+		}
+		yield(Result{e.Path, e.Rank})
 		if q.First {
-			break
+			return
 		}
 	}
-	return out
 }

@@ -31,12 +31,22 @@ Warm startup (`dragoon --version`) took **2.44 ms**.
 
 - **Visits.** Each directory starts with one visit. The harness restores the original database outside each timed interval. At 10,000 entries every update triggers aging and prunes the other one-visit entries. The same update with 9,999 entries took 12.18 ms. Write costs varied across sizes, so the small differences merit a repeat on the target disk before drawing conclusions.
 - **Queries.** The term `project` matches every entry. Each invocation must return exactly the highest-ranked available path. The missing-volume case renames the parent of the top half of the ranked paths. This simulates an unmounted volume with immediate local lookup failures. A stalled network filesystem can behave very differently.
-- **Picker startup.** Timing begins before process launch and includes opening a 120 × 24 pseudoterminal. It stops when the footer of the first frame arrives. The harness presses Enter and verifies the exact selected path on stdout after timing. The `--all` control shows the same local candidates while bypassing directory checks.
+- **Picker startup.** Timing begins before process launch and includes opening a 120 × 24 pseudoterminal. It stops when the footer first offers **Enter jump**, so a loading screen with no selectable path does not count. The harness presses Enter and verifies the exact selected path on stdout after timing. The `--all` control shows the same local candidates while bypassing directory checks.
 - **Filtering.** Each update applies two case-insensitive terms to mixed-case paths, retaining one in ten. It reuses the visible-index slice and excludes terminal drawing. At 10,000 rows the filter allocated about 480 KB across 10,001 allocations per update.
 
-## Where to investigate next
+## Loading picker results in batches
 
-Directory checks added about **14.2 ms** to the first frame at 10,000 entries. [Search](../internal/search/search.go) checks every candidate before the picker opens. Prioritize measuring this on slow mounts and consider loading ranked results in cancellable batches. Keep the ordinary query's early exit.
+The Go picker now displays available directories while [search](../internal/search/search.go) checks the remaining paths in rank order. It applies the current filter to each new batch. Selecting a directory or cancelling stops the scan without waiting for an outstanding filesystem call. A slow high-ranked path can still delay lower-ranked results.
+
+These measurements compare `ac1225f` with the batched picker on the same Apple M5, using Go 1.27.5 and 10,000 entries. Each value is the median of five runs of 25 launches with the same benchmark harness.
+
+| Time to first selectable frame | Before | Batched |
+| --- | ---: | ---: |
+| Local directories | 21.84 ms | 6.74 ms |
+| Local directories with `--all` | 8.03 ms | 5.94 ms |
+| Highest-ranked half unavailable | 18.20 ms | 10.49 ms |
+
+## Where to investigate next
 
 The allocation profile attributed over 99% of bytes to `strings.ToLower` in [the picker](../internal/picker/picker.go). Caching folded paths for the life of the picker could reduce repeated allocations. The measured filter already takes under a millisecond, so weigh any improvement against the extra memory and startup work.
 
@@ -67,7 +77,7 @@ The ports rewrite the whole file on every commit, while bbolt writes only the ch
 
 ### Results
 
-These numbers come from back-to-back runs on an Apple M5 with macOS 27.2.1, Go 1.27.5, Rust 1.100.1 and Zig 0.17.1, with the Go application unchanged since `62aeceb`. Each number is the median of five runs. The `cargo bench` and `zig build bench` runners mirror `BenchmarkFilter`, timing at least 300 ms per run.
+This comparison predates the Go picker’s batched loading. The numbers come from back-to-back runs on an Apple M5 with macOS 27.2.1, Go 1.27.5, Rust 1.100.1 and Zig 0.17.1, with the Go application unchanged since `62aeceb`. Each number is the median of five runs. The `cargo bench` and `zig build bench` runners mirror `BenchmarkFilter`, timing at least 300 ms per run.
 
 | Operation | Entries | Go | Rust | Zig |
 | --- | ---: | ---: | ---: | ---: |

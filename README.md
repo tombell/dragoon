@@ -77,6 +77,8 @@ An existing directory takes priority over history. Use `d -- ./edit` to force a 
 
 Type `d api` followed by **Space** and **Tab** to pick a match. Type more words to filter, use the arrow keys or Tab and Shift-Tab to move, and press Enter to select. Fish jumps immediately. Bash and Zsh insert the selected path into the command line, so press Enter again to jump. Ctrl-U clears the filter. Escape or Ctrl-C cancels.
 
+While the picker shows **loading…**, you can filter, select or cancel. Dragoon adds available directories in rank order and keeps your selection in place.
+
 The shell integration changes the current directory. In scripts, `dragoon query api` prints a path. Use `dragoon query -ls` to list paths with scores and `dragoon --help` for all flags.
 
 ## History
@@ -103,6 +105,6 @@ go vet ./...
 
 The integration tests use temporary homes and pseudoterminals. Tests for each shell skip when that shell is unavailable.
 
-See [performance benchmarks](docs/benchmarks.md) for the baseline, reproduction commands and comparisons with the Rust and Zig ports in `rust/` and `zig/`. The [release instructions](docs/releasing.md) cover packaging and publishing. See [the project plan](PLAN.md) for the roadmap.
+See [performance benchmarks](docs/benchmarks.md) for the baseline, reproduction commands and comparisons with the Rust and Zig ports in `rust/` and `zig/`. The [release instructions](docs/releasing.md) cover packaging and publishing.
 
 The name comes from the Dragoon job in Final Fantasy and its Jump ability.

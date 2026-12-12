@@ -158,7 +158,7 @@ func seedHistory(b *testing.B, bin, root string, n int) (data, mount string, pat
 	return root + "/data", mount, paths
 }
 
-// Time through the footer of the first frame on a real controlling terminal.
+// Wait for the first selectable frame, excluding any loading-only screen.
 // Accept the highlighted item after timing to verify stdout and the ranking.
 func firstFrame(b *testing.B, bin string, env []string, want string, args ...string) {
 	buf := make([]byte, 4096)
@@ -172,7 +172,7 @@ func firstFrame(b *testing.B, bin string, env []string, want string, args ...str
 			cancel()
 			b.Fatal(err)
 		}
-		for !bytes.Contains(frame.Bytes(), []byte("Esc cancel")) {
+		for !bytes.Contains(frame.Bytes(), []byte("Enter jump")) {
 			n, readErr := term.Read(buf)
 			frame.Write(buf[:n])
 			if readErr != nil {
