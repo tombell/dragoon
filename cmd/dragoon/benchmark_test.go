@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/creack/pty"
-	"github.com/tombell/dragoon/internal/store"
 )
 
 // BenchmarkCLI includes process startup and uses the same binary for every case.
@@ -20,11 +19,7 @@ import (
 func BenchmarkCLI(b *testing.B) {
 	home := b.TempDir()
 	bin := filepath.Join(home, "dragoon")
-	build := exec.Command("go", "build", "-trimpath", "-o", bin, ".")
-	build.Env = append(os.Environ(), "CGO_ENABLED=0")
-	if out, err := build.CombinedOutput(); err != nil {
-		b.Fatalf("build: %v\n%s", err, out)
-	}
+	installBinary(b, bin, []string{"CGO_ENABLED=0"}, "-trimpath")
 	startup := func() error {
 		cmd := exec.Command(bin, "--version")
 		cmd.Env = benchmarkEnv(home)
@@ -52,7 +47,7 @@ func BenchmarkCLI(b *testing.B) {
 				return cmd
 			}
 
-			db, mount, paths := seedHistory(b, root, n)
+			data, mount, paths := seedHistory(b, bin, root, n)
 			measure := func(b *testing.B, want string) {
 				b.Run("Query", func(b *testing.B) {
 					for b.Loop() {
@@ -82,25 +77,24 @@ func BenchmarkCLI(b *testing.B) {
 			// Restore the original snapshot after every visit. With 10,000
 			// one-visit entries, every measured add must include aging.
 			add := func(b *testing.B) {
-				data, err := os.ReadFile(db.Path)
-				if err != nil {
-					b.Fatal(err)
-				}
+				saved := saveFiles(b, data)
 				for b.Loop() {
 					if err := command("add", "--", paths[n-1]).Run(); err != nil {
 						b.Fatal(err)
 					}
 					b.StopTimer()
-					if err := os.WriteFile(db.Path, data, 0600); err != nil {
-						b.Fatal(err)
+					for path, contents := range saved {
+						if err := os.WriteFile(path, contents, 0600); err != nil {
+							b.Fatal(err)
+						}
 					}
 					b.StartTimer()
 				}
 			}
 			b.Run("Add", add)
 			if n == 10000 {
-				if err := db.Remove(paths[:1]); err != nil {
-					b.Fatal(err)
+				if out, err := command("remove", "--", paths[0]).CombinedOutput(); err != nil {
+					b.Fatalf("remove: %v\n%s", err, out)
 				}
 				b.Run("AddBelowThreshold", add)
 			}
@@ -109,10 +103,28 @@ func BenchmarkCLI(b *testing.B) {
 }
 
 func benchmarkEnv(root string) []string {
-	return []string{"HOME=" + root, "DRAGOON_DATA_DIR=" + root, "TERM=xterm-256color", "LANG=en_US.UTF-8"}
+	return []string{"HOME=" + root, "DRAGOON_DATA_DIR=" + root + "/data", "TERM=xterm-256color", "LANG=en_US.UTF-8"}
 }
 
-func seedHistory(b *testing.B, root string, n int) (db store.DB, mount string, paths []string) {
+// Snapshot every history file so any build's storage format can be restored.
+func saveFiles(b *testing.B, dir string) map[string][]byte {
+	b.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		b.Fatal(err)
+	}
+	saved := make(map[string][]byte)
+	for _, e := range entries {
+		path := filepath.Join(dir, e.Name())
+		if saved[path], err = os.ReadFile(path); err != nil {
+			b.Fatal(err)
+		}
+	}
+	return saved
+}
+
+// Seed through the binary's own import so the harness works with any build.
+func seedHistory(b *testing.B, bin, root string, n int) (data, mount string, paths []string) {
 	b.Helper()
 	// The most recent half live under a directory we can rename to simulate an unmounted volume.
 	// Permute the names to avoid feeding the sorter an already ranked list.
@@ -134,11 +146,16 @@ func seedHistory(b *testing.B, root string, n int) (db store.DB, mount string, p
 		}
 		fmt.Fprintf(&records, "%d\t1\t%s\n", now-int64(i), paths[i])
 	}
-	db = store.DB{Path: filepath.Join(root, "history.db")}
-	if err := db.ImportZoxide(&records); err != nil {
+	source := filepath.Join(b.TempDir(), "db.txt")
+	if err := os.WriteFile(source, records.Bytes(), 0600); err != nil {
 		b.Fatal(err)
 	}
-	return db, mount, paths
+	cmd := exec.Command(bin, "import", "zoxide", source)
+	cmd.Env = benchmarkEnv(root)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		b.Fatalf("import: %v\n%s", err, out)
+	}
+	return root + "/data", mount, paths
 }
 
 // Time through the footer of the first frame on a real controlling terminal.
