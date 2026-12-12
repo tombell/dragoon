@@ -3,6 +3,7 @@ name: CI
 on:
   push:
     branches: [main]
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
   pull_request:
 
 concurrency:
@@ -50,18 +51,68 @@ jobs:
           fish --version
           bash --version
           zsh --version
+          # Fish expands its own $version variable.
+          # shellcheck disable=SC2016
           fish -c 'test (string split . $version)[1] -ge 4'
           bash -c '(( BASH_VERSINFO[0] > 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] >= 4) ))'
 
       - name: Vet
         run: go vet ./...
 
-      - name: Build and test without cgo
+      - name: Package both architectures and test the native archive
         env:
           CGO_ENABLED: "0"
         run: |
-          go build -o bin/dragoon ./cmd/dragoon
-          go test -count=1 -v ./...
+          version=v0.0.0
+          if [[ $GITHUB_REF_TYPE == tag ]]; then
+            version=$GITHUB_REF_NAME
+            test -s "docs/releases/$version.md"
+          fi
+          os=$(go env GOHOSTOS)
+          ./scripts/package.sh "$version" "$os"
+          mkdir -p bin
+          tar -xzf "dist/dragoon-$version-$os-$(go env GOHOSTARCH).tar.gz" -C bin dragoon
+          DRAGOON_TEST_BIN="$PWD/bin/dragoon" go test -count=1 -v ./...
 
       - name: Test with race detector
         run: go test -count=1 -race ./...
+
+      - name: Stage release archives
+        if: github.event_name == 'push' && github.ref_type == 'tag'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dragoon-${{ runner.os }}
+          path: dist/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  release:
+    name: Publish GitHub release
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: check
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: dragoon-*
+          path: dist
+          merge-multiple: true
+
+      - name: Verify and publish all four archives
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          archives=(dragoon-"$GITHUB_REF_NAME"-{darwin,linux}-{amd64,arm64}.tar.gz)
+          checksums=("${archives[@]/%/.sha256}")
+          sha256sum --check "${checksums[@]}"
+          gh release create "$GITHUB_REF_NAME" "${archives[@]}" "${checksums[@]}" \
+            --verify-tag --title "Dragoon $GITHUB_REF_NAME" \
+            --notes-file "../docs/releases/$GITHUB_REF_NAME.md"

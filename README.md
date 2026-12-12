@@ -6,9 +6,36 @@
 
 Jump to directories you've visited in Fish, Bash or Zsh. Dragoon learns from `cd`, ranks matches by frequency and recency, and ships its own interactive picker in one Go binary. It runs without fzf or zoxide.
 
+## Install
+
+### Release binary
+
+Choose the archive for your machine from [GitHub Releases](https://github.com/tombell/dragoon/releases). The repository is private, so sign in with an account that has access. Each archive contains one executable and has a matching `.sha256` file.
+
+| Platform | ARM64                          | AMD64                  |
+| -------- | ------------------------------ | ---------------------- |
+| macOS    | `darwin-arm64` (Apple silicon) | `darwin-amd64` (Intel) |
+| Linux    | `linux-arm64` (aarch64)        | `linux-amd64` (x86_64) |
+
+Once `v0.1.0` is published, run the following in an empty directory with the GitHub CLI authenticated. This example targets Apple silicon. Replace `darwin-arm64` throughout for other platforms.
+
+```sh
+gh release download v0.1.0 --repo tombell/dragoon --pattern 'dragoon-v0.1.0-darwin-arm64.tar.gz*' &&
+  shasum -a 256 -c dragoon-v0.1.0-darwin-arm64.tar.gz.sha256 &&
+  tar -xzf dragoon-v0.1.0-darwin-arm64.tar.gz dragoon &&
+  mkdir -p "$HOME/.local/bin" &&
+  install -m 755 dragoon "$HOME/.local/bin/dragoon"
+```
+
+Ensure `~/.local/bin` is on PATH. In Fish, run `fish_add_path ~/.local/bin`. Check the installed binary with `dragoon --version`.
+
+### From source
+
+With Go 1.26 or newer, run `go install ./cmd/dragoon` from the repository root and make sure your Go binary directory is on PATH. Local development builds report `dragoon dev`.
+
 ## Set up your shell
 
-With Go 1.26 or newer, run `go install ./cmd/dragoon` from the repository root and make sure your Go binary directory is on PATH. Run the line for your shell to try Dragoon now. Add it to the listed file for new interactive sessions.
+To bring over your existing zoxide history, [import it](#history) before enabling automatic tracking. Run the line for your shell to try Dragoon now. Add it to the listed file for new interactive sessions.
 
 | Shell     | Startup file                                                   | Initialization                |
 | --------- | -------------------------------------------------------------- | ----------------------------- |
@@ -65,6 +92,6 @@ go vet ./...
 
 The integration tests use temporary homes and pseudoterminals. Tests for each shell skip when that shell is unavailable.
 
-See [performance benchmarks](docs/benchmarks.md) for the baseline, reproduction commands and comparisons with the Rust and Zig ports in `rust/` and `zig/`, or [the project plan](PLAN.md) for the roadmap.
+See [performance benchmarks](docs/benchmarks.md) for the baseline, reproduction commands and comparisons with the Rust and Zig ports in `rust/` and `zig/`. The [release instructions](docs/releasing.md) cover packaging and publishing. See [the project plan](PLAN.md) for the roadmap.
 
 The name comes from the Dragoon job in Final Fantasy and its Jump ability.
