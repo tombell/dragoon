@@ -33,10 +33,7 @@ func newCLI(t *testing.T) testCLI {
 			t.Fatal(err)
 		}
 	}
-	build := exec.Command("go", "build", "-o", home+"/bin/dragoon", ".")
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build: %v\n%s", err, out)
-	}
+	installBinary(t, home+"/bin/dragoon", nil)
 	env := []string{
 		"HOME=" + home, "PATH=" + home + "/bin",
 		"TERM=xterm-256color", "LANG=en_US.UTF-8",
@@ -44,6 +41,27 @@ func newCLI(t *testing.T) testCLI {
 		"XDG_CONFIG_HOME=" + home + "/config", "XDG_DATA_HOME=" + home + "/share",
 	}
 	return testCLI{home: home, env: env}
+}
+
+// DRAGOON_TEST_BIN runs the integration tests and benchmarks against another
+// build of the CLI, such as the Rust port, instead of building this package.
+func installBinary(tb testing.TB, dst string, env []string, flags ...string) {
+	tb.Helper()
+	if src := os.Getenv("DRAGOON_TEST_BIN"); src != "" {
+		data, err := os.ReadFile(src)
+		if err == nil {
+			err = os.WriteFile(dst, data, 0700)
+		}
+		if err != nil {
+			tb.Fatal(err)
+		}
+		return
+	}
+	build := exec.Command("go", append(append([]string{"build"}, flags...), "-o", dst, ".")...)
+	build.Env = append(os.Environ(), env...)
+	if out, err := build.CombinedOutput(); err != nil {
+		tb.Fatalf("build: %v\n%s", err, out)
+	}
 }
 
 func (cli testCLI) command(ctx context.Context, args ...string) *exec.Cmd {
