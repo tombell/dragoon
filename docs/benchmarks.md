@@ -44,7 +44,7 @@ The allocation profile attributed over 99% of bytes to `strings.ToLower` in [the
 
 [`rust/`](../rust) and [`zig/`](../zig) hold ports of the same CLI for performance comparison. They use the same shell templates, ranking, matching and picker behavior. They also share a storage format, so both read the same `history.bin`. The Rust picker uses crossterm. The Zig port calls libc directly instead of `std.Io`. It handles terminal input itself and waits with `select(2)` because macOS `poll(2)` does not wake for terminal devices.
 
-Install Rust from [`rust-toolchain.toml`](../rust/rust-toolchain.toml) and Zig 0.17.1. Then build each port and run the same harness against it. `DRAGOON_TEST_BIN` replaces the Go build in the CLI benchmark and the process-level integration tests. The harness seeds history through each binary's `import zoxide` command.
+Run `mise install` to get the Go, Rust and Zig versions pinned in [`mise.toml`](../mise.toml). Then build each port and run the same harness against it. `DRAGOON_TEST_BIN` replaces the Go build in the CLI benchmark and the process-level integration tests. The harness seeds history through each binary's `import zoxide` command.
 
 ```sh
 cargo build --release --manifest-path rust/Cargo.toml

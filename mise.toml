@@ -1,0 +1,6 @@
+# Toolchains used for the Go build and the benchmark ports, matching the
+# versions in docs/benchmarks.md. Run `mise install` to set them up.
+[tools]
+go = "1.27.5"
+rust = "1.100.1"
+zig = "0.17.1"
