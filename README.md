@@ -27,13 +27,13 @@ Download the archive for your machine and its matching `.sha256` file from [GitH
 | macOS    | `darwin-arm64` (Apple silicon) | `darwin-amd64` (Intel) |
 | Linux    | `linux-arm64` (aarch64)        | `linux-amd64` (x86_64) |
 
-To download, verify and install `v0.1.0` on Apple silicon, run these commands in an empty directory. Replace `darwin-arm64` throughout for other platforms.
+To download, verify and install `v0.1.1` on Apple silicon, run these commands in an empty directory. Replace `darwin-arm64` throughout for other platforms.
 
 ```sh
-curl -fLO https://github.com/tombell/dragoon/releases/download/v0.1.0/dragoon-v0.1.0-darwin-arm64.tar.gz &&
-  curl -fLO https://github.com/tombell/dragoon/releases/download/v0.1.0/dragoon-v0.1.0-darwin-arm64.tar.gz.sha256 &&
-  shasum -a 256 -c dragoon-v0.1.0-darwin-arm64.tar.gz.sha256 &&
-  tar -xzf dragoon-v0.1.0-darwin-arm64.tar.gz dragoon &&
+curl -fLO https://github.com/tombell/dragoon/releases/download/v0.1.1/dragoon-v0.1.1-darwin-arm64.tar.gz &&
+  curl -fLO https://github.com/tombell/dragoon/releases/download/v0.1.1/dragoon-v0.1.1-darwin-arm64.tar.gz.sha256 &&
+  shasum -a 256 -c dragoon-v0.1.1-darwin-arm64.tar.gz.sha256 &&
+  tar -xzf dragoon-v0.1.1-darwin-arm64.tar.gz dragoon &&
   mkdir -p "$HOME/.local/bin" &&
   install -m 755 dragoon "$HOME/.local/bin/dragoon"
 ```
