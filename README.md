@@ -8,19 +8,30 @@ Jump to directories you've visited in Fish, Bash or Zsh. Dragoon learns from `cd
 
 ## Install
 
+### Homebrew
+
+Install Dragoon from [tombell/formulae](https://github.com/tombell/homebrew-formulae), then [set up your shell](#set-up-your-shell).
+
+```sh
+brew install tombell/formulae/dragoon
+```
+
+If Homebrew reports an untrusted tap, run `brew trust --formula tombell/formulae/dragoon` to trust just this formula, then retry the install.
+
 ### Release binary
 
-Choose the archive for your machine from [GitHub Releases](https://github.com/tombell/dragoon/releases). The repository is private, so sign in with an account that has access. Each archive contains one executable and has a matching `.sha256` file.
+Download the archive for your machine and its matching `.sha256` file from [GitHub Releases](https://github.com/tombell/dragoon/releases). Both are public and available without a GitHub account.
 
 | Platform | ARM64                          | AMD64                  |
 | -------- | ------------------------------ | ---------------------- |
 | macOS    | `darwin-arm64` (Apple silicon) | `darwin-amd64` (Intel) |
 | Linux    | `linux-arm64` (aarch64)        | `linux-amd64` (x86_64) |
 
-Once `v0.1.0` is published, run the following in an empty directory with the GitHub CLI authenticated. This example targets Apple silicon. Replace `darwin-arm64` throughout for other platforms.
+To download, verify and install `v0.1.0` on Apple silicon, run these commands in an empty directory. Replace `darwin-arm64` throughout for other platforms.
 
 ```sh
-gh release download v0.1.0 --repo tombell/dragoon --pattern 'dragoon-v0.1.0-darwin-arm64.tar.gz*' &&
+curl -fLO https://github.com/tombell/dragoon/releases/download/v0.1.0/dragoon-v0.1.0-darwin-arm64.tar.gz &&
+  curl -fLO https://github.com/tombell/dragoon/releases/download/v0.1.0/dragoon-v0.1.0-darwin-arm64.tar.gz.sha256 &&
   shasum -a 256 -c dragoon-v0.1.0-darwin-arm64.tar.gz.sha256 &&
   tar -xzf dragoon-v0.1.0-darwin-arm64.tar.gz dragoon &&
   mkdir -p "$HOME/.local/bin" &&
