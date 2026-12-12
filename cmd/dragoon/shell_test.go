@@ -5,7 +5,6 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -13,25 +12,17 @@ import (
 	"github.com/creack/pty"
 )
 
-func shellEnv(t *testing.T, name string) (string, string, []string) {
+func shellEnv(t *testing.T, name string) (string, testCLI) {
 	t.Helper()
 	shell, err := exec.LookPath(name)
 	if err != nil {
 		t.Skipf("%s is not installed", name)
 	}
-	home, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, rel := range []string{"work/api", "play ground/api", "bin"} {
-		if err := os.MkdirAll(filepath.Join(home, rel), 0700); err != nil {
-			t.Fatal(err)
-		}
-	}
-	build := exec.Command("go", "build", "-o", home+"/bin/dragoon", ".")
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build: %v\n%s", err, out)
-	}
+	cli := newCLI(t)
+	home := cli.home
+	// Shell tests can use system utilities. Trap attempts to run either
+	// external tool before the shell can find a system copy.
+	cli.env = append(cli.env, "PATH="+home+"/bin:/usr/bin:/bin")
 	for _, name := range []string{"fzf", "zoxide"} {
 		if err := os.WriteFile(home+"/bin/"+name, []byte("#!/bin/sh\necho called >> \"$HOME/unexpected\"\nexit 1\n"), 0700); err != nil {
 			t.Fatal(err)
@@ -42,7 +33,7 @@ func shellEnv(t *testing.T, name string) (string, string, []string) {
 			t.Error("external selector or zoxide invoked")
 		}
 	})
-	return shell, home, []string{"HOME=" + home, "PATH=" + home + "/bin:/usr/bin:/bin", "TERM=xterm-256color", "LANG=en_US.UTF-8", "DRAGOON_DATA_DIR=" + home + "/data", "XDG_CONFIG_HOME=" + home + "/config", "XDG_DATA_HOME=" + home + "/share"}
+	return shell, cli
 }
 
 func startShell(t *testing.T, cmd *exec.Cmd, home string) (send, wait, prompt func(string)) {
@@ -52,6 +43,16 @@ func startShell(t *testing.T, cmd *exec.Cmd, home string) (send, wait, prompt fu
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { term.Close(); cmd.Process.Kill(); cmd.Wait() })
+	send, wait = driveTerminal(t, term)
+	prompt = func(dir string) {
+		t.Helper()
+		wait("READY:" + home + dir + ">")
+	}
+	return send, wait, prompt
+}
+
+func driveTerminal(t *testing.T, term *os.File) (send, wait func(string)) {
+	t.Helper()
 	chunks := make(chan string, 64)
 	done := make(chan struct{})
 	t.Cleanup(func() { close(done) })
@@ -99,17 +100,14 @@ func startShell(t *testing.T, cmd *exec.Cmd, home string) (send, wait, prompt fu
 			t.Fatal(err)
 		}
 	}
-	prompt = func(dir string) {
-		t.Helper()
-		wait("READY:" + home + dir + ">")
-	}
-	return send, wait, prompt
+	return send, wait
 }
 
 func TestInteractiveShells(t *testing.T) {
 	for _, name := range []string{"bash", "zsh"} {
 		t.Run(name, func(t *testing.T) {
-			shell, home, env := shellEnv(t, name)
+			shell, cli := shellEnv(t, name)
+			home := cli.home
 			args := []string{"--norc", "--noprofile", "-i"}
 			setup := "PROMPT_COMMAND='echo HOOK'\n"
 			if name == "zsh" {
@@ -128,7 +126,7 @@ PS1='READY:$PWD>'
 				t.Fatal(err)
 			}
 			cmd := exec.Command(shell, args...)
-			cmd.Dir, cmd.Env = home, env
+			cmd.Dir, cmd.Env = home, cli.env
 			send, wait, prompt := startShell(t, cmd, home)
 			send("source ./setup\r")
 			prompt("")
@@ -186,11 +184,12 @@ PS1='READY:$PWD>'
 func TestShellInit(t *testing.T) {
 	for _, name := range []string{"bash", "zsh"} {
 		t.Run(name, func(t *testing.T) {
-			shell, home, env := shellEnv(t, name)
+			shell, cli := shellEnv(t, name)
+			home := cli.home
 			run := func(script string) {
 				t.Helper()
 				cmd := exec.Command(shell, "-ec", script, name)
-				cmd.Dir, cmd.Env = home, env
+				cmd.Dir, cmd.Env = home, cli.env
 				if out, err := cmd.CombinedOutput(); err != nil {
 					t.Fatalf("%v\n%s\n%s", err, script, out)
 				}

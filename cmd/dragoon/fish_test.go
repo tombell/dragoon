@@ -8,7 +8,7 @@ import (
 )
 
 func TestFish(t *testing.T) {
-	fish, home, env := shellEnv(t, "fish")
+	fish, cli := shellEnv(t, "fish")
 	for _, tc := range []struct {
 		name, script string
 		private      bool
@@ -47,6 +47,24 @@ dragoon init fish --cmd j | source
 functions -q j ji; or exit 21
 not functions -q d
 `, false},
+		{"paths", `
+dragoon init fish | source
+set -l special "café's * \$(touch unexpected)"
+mkdir -- -dash "$special" edit
+d -- -dash; and test "$PWD" = "$HOME/-dash"; or exit 22
+d -; and test "$PWD" = "$HOME"; or exit 23
+dragoon -- edit; and test "$PWD" = "$HOME/edit"; or exit 24
+dragoon add "$HOME/$special"; or exit 25
+z café; and test "$PWD" = "$HOME/$special"; or exit 26
+d edit; and test "$PWD" = "$HOME/edit"; or exit 27
+`, false},
+		{"custom prefix alongside zoxide", `
+function z; echo old-z; end
+function zi; echo old-zi; end
+dragoon init fish --cmd d | source
+test (z) = old-z; and test (zi) = old-zi; or exit 28
+functions -q d di
+`, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			args := []string{"-c", tc.script}
@@ -54,7 +72,7 @@ not functions -q d
 				args = append([]string{"--private"}, args...)
 			}
 			cmd := exec.Command(fish, args...)
-			cmd.Dir, cmd.Env = home, env
+			cmd.Dir, cmd.Env = cli.home, cli.env
 			if out, err := cmd.CombinedOutput(); err != nil {
 				t.Fatalf("%v\n%s", err, out)
 			}
@@ -63,43 +81,72 @@ not functions -q d
 }
 
 func TestInteractiveFish(t *testing.T) {
-	fish, home, env := shellEnv(t, "fish")
+	fish, cli := shellEnv(t, "fish")
 	cmd := exec.Command(fish, "--interactive", "--init-command", `
 set -g fish_greeting
 function fish_prompt; echo "READY:$PWD>"; end
+function report_line
+    printf 'BUFFER[%s][%s][%s]\n' (commandline | string collect) (commandline --cursor) "$PWD"
+    commandline -f repaint
+end
+bind \cg report_line
 dragoon init fish | source
 dragoon add "$HOME/work/api" "$HOME/work/api" "$HOME/play ground/api"
 `)
-	cmd.Dir, cmd.Env = home, env
+	cmd.Dir, cmd.Env = cli.home, cli.env
+	home := cli.home
 	send, wait, prompt := startShell(t, cmd, home)
 	prompt("")
 	send("di api\r")
 	wait("Enter jump")
 	// While the picker waits, another shell must be able to record a visit.
-	other := exec.Command(home+"/bin/dragoon", "add", home+"/work")
-	other.Env = env
-	if out, err := other.CombinedOutput(); err != nil {
-		t.Fatalf("concurrent add: %v %s", err, out)
-	}
+	cli.run(t, "add", home+"/work")
 	send("play\r")
 	prompt("/play ground/api")
 	send("zi api\r")
 	wait("Enter jump")
 	send("\x1b")
 	prompt("/play ground/api")
+	send("dragoon -i api\r")
+	wait("Enter jump")
+	send("\x03")
+	prompt("/play ground/api")
+	send("echo status=$status\r")
+	wait("status=130")
+	prompt("/play ground/api")
+
+	// Inspect the actual buffer and cursor after cancelling Space-Tab.
+	send("d work api \t")
+	wait("Enter jump")
+	send("\x1b")
+	wait("\x1b[?1049l")
+	send("\x07")
+	wait("BUFFER[d work api ][11][" + home + "/play ground/api]")
+	send("\x15") // Ctrl-U clears the preserved line.
 	send("d api \t")
 	wait("Enter jump")
 	send("\r")
 	prompt("/work/api")
+	// Complete a literal directory containing spaces, a quote and Fish syntax.
+	const literal = "/café's * $(touch unexpected)"
+	if err := os.Mkdir(home+literal, 0700); err != nil {
+		t.Fatal(err)
+	}
+	cli.run(t, "add", home+literal)
+	send("z café \t")
+	wait("Enter jump")
+	send("\r")
+	prompt(literal)
+	send("d -\r")
+	prompt("/work/api")
+
 	send("dragoon edit\r")
 	wait("Esc done")
 	send("play\x04\x1b")
 	prompt("/work/api")
-	list := exec.Command(home+"/bin/dragoon", "query", "-l")
-	list.Env = env
-	out, err := list.Output()
-	if err != nil || strings.Contains(string(out), "play ground") || !strings.Contains(string(out), home+"/work\n") {
-		t.Fatalf("history after edit: %v %q", err, out)
+	out := cli.run(t, "query", "-l")
+	if strings.Contains(out, "play ground") || !strings.Contains(out, home+"/work\n") {
+		t.Fatalf("history after edit: %q", out)
 	}
 	if _, err := os.Stat(home + "/play ground/api"); err != nil {
 		t.Fatal(err)
