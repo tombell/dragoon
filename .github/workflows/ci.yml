@@ -1,0 +1,67 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Checks (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - name: Install Fish and Zsh
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends fish zsh
+
+      - name: Install Fish and modern Bash
+        if: runner.os == 'macOS'
+        run: |
+          brew install fish bash
+          echo "$(brew --prefix bash)/bin" >> "$GITHUB_PATH"
+          echo "$(brew --prefix fish)/bin" >> "$GITHUB_PATH"
+
+      # Local tests skip unavailable shells. Require all three in CI.
+      - name: Verify shells
+        run: |
+          fish --version
+          bash --version
+          zsh --version
+          fish -c 'test (string split . $version)[1] -ge 4'
+          bash -c '(( BASH_VERSINFO[0] > 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] >= 4) ))'
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Build and test without cgo
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          go build -o bin/dragoon ./cmd/dragoon
+          go test -count=1 -v ./...
+
+      - name: Test with race detector
+        run: go test -count=1 -race ./...
