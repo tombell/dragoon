@@ -59,6 +59,10 @@ jobs:
       - name: Vet
         run: go vet ./...
 
+      - name: Test Homebrew formula updates
+        if: runner.os == 'Linux'
+        run: bash scripts/test-update-homebrew.sh
+
       - name: Package both architectures and test the native archive
         env:
           CGO_ENABLED: "0"
@@ -116,3 +120,37 @@ jobs:
           gh release create "$GITHUB_REF_NAME" "${archives[@]}" "${checksums[@]}" \
             --verify-tag --title "Dragoon $GITHUB_REF_NAME" \
             --notes-file "../docs/releases/$GITHUB_REF_NAME.md"
+
+  homebrew:
+    name: Update Homebrew formula
+    needs: release
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment:
+      name: homebrew
+      deployment: false
+    concurrency: dragoon-homebrew
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: tombell/homebrew-formulae
+          ref: main
+          path: tap
+          ssh-key: ${{ secrets.HOMEBREW_TAP_DEPLOY_KEY }}
+
+      - name: Pin the published tag and commit in the tap
+        run: |
+          ruby scripts/update-homebrew.rb "$GITHUB_REF_NAME" "$(git rev-parse HEAD)" tap/Formula/dragoon.rb
+          cd tap
+          ruby -c Formula/dragoon.rb
+          if git diff --quiet -- Formula/dragoon.rb; then
+            exit 0
+          fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m "Update dragoon to $GITHUB_REF_NAME" -- Formula/dragoon.rb
+          git push origin HEAD:main

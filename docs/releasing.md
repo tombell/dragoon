@@ -19,5 +19,12 @@ The version comes from the argument. A preview creates no Git tag or GitHub rele
 
 4. Follow the [CI workflow](../.github/workflows/ci.yml) for the tag. Each runner packages AMD64 and ARM64 binaries and runs the integration tests against its native archive. Once both runners pass, the publish job verifies all four checksums and creates the GitHub release with the tagged notes.
 5. Verify that `gh release view v0.1.0 --json assets --jq '.assets[].name'` lists four archives and four checksums. Follow the [binary installation instructions](../README.md#release-binary) in an empty directory and check that `dragoon --version` prints `dragoon v0.1.0`.
+6. Check that **Update Homebrew formula** passed. After publication, this job commits the release tag and its underlying commit SHA to [the Dragoon formula](https://github.com/tombell/homebrew-formulae/blob/main/Formula/dragoon.rb) on the tap's `main` branch. The `--HEAD` build continues to follow Dragoon's `main`.
 
 Use the new version everywhere for subsequent releases. If publication fails, inspect GitHub Releases for a partial draft before retrying. Keep published tags fixed and ship corrections under a new version.
+
+## Homebrew updates
+
+If the tap push fails after publication, fix the cause and rerun only **Update Homebrew formula** from the tag's workflow run. This fetches the current tap again. The updater skips identical pins and older versions, and stops if the same tag already points to a different commit.
+
+The job uses the `HOMEBREW_TAP_DEPLOY_KEY` secret in Dragoon's [homebrew environment](https://github.com/tombell/dragoon/settings/environments), restricted to tags matching `v*.*.*`. Its public key is the **Dragoon release workflow** [deploy key](https://github.com/tombell/homebrew-formulae/settings/keys) with write access to the tap. To rotate it, add a new write-enabled key to the tap, replace the environment secret with its private key, verify access and remove the old key.
