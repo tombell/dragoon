@@ -4,17 +4,25 @@
 
 # Dragoon
 
-Jump to directories you've visited in Fish. Dragoon learns from `cd`, ranks matches by frequency and recency, and ships its own interactive picker in one Go binary. It runs without fzf or zoxide.
+Jump to directories you've visited in Fish, Bash or Zsh. Dragoon learns from `cd`, ranks matches by frequency and recency, and ships its own interactive picker in one Go binary. It runs without fzf or zoxide.
 
-## Try it in Fish
+## Set up your shell
 
-With Go 1.26 or newer and Fish 4, run these commands from the repository root.
+With Go 1.26 or newer, run `go install ./cmd/dragoon` from the repository root and make sure your Go binary directory is on PATH. Run the line for your shell to try Dragoon now. Add it to the listed file for new interactive sessions.
 
-```fish
-go build -o bin/dragoon ./cmd/dragoon
-set -gx PATH "$PWD/bin" $PATH
-dragoon init fish | source
-```
+| Shell | Startup file | Initialization |
+| --- | --- | --- |
+| Fish 4 | `~/.config/fish/config.fish` inside `if status is-interactive` | `dragoon init fish \| source` |
+| Bash 4.4+ | `~/.bashrc` | `eval "$(dragoon init bash)"` |
+| Zsh | `~/.zshrc` | `eval "$(dragoon init zsh)"` |
+
+For Zsh completion, place the line after `compinit`. If your configuration doesn't already run it, add `autoload -Uz compinit && compinit` first.
+
+Fish and Zsh record visits when the directory changes. Bash checks for changes before each prompt, so a line with several `cd` commands records only the final directory. All three shells share the same history.
+
+Dragoon skips shortcuts already taken by commands, functions, aliases or Fish abbreviations. To keep zoxide's `z` and `zi`, add `--cmd d` to the init command, for example `eval "$(dragoon init bash --cmd d)"`. Both tools can record visits while loaded. To remove the integration, delete the initialization line and open a new shell.
+
+## Jump to a directory
 
 Visit a few directories with `cd`, then try these commands.
 
@@ -29,21 +37,9 @@ Visit a few directories with `cd`, then try these commands.
 
 An existing directory takes priority over history. Use `d -- ./edit` to force a literal path. Searches ignore case and match words in order. The final word must reach the last path component, so `d api` matches `work/api` and skips `work/api/tests`.
 
-Type `d api` followed by **Space** and **Tab** to pick a match. Type more words to filter, use the arrow keys or Tab and Shift-Tab to move, and press Enter to jump. Ctrl-U clears the filter. Escape or Ctrl-C cancels.
+Type `d api` followed by **Space** and **Tab** to pick a match. Type more words to filter, use the arrow keys or Tab and Shift-Tab to move, and press Enter to select. Fish jumps immediately. Bash and Zsh insert the selected path into the command line, so press Enter again to jump. Ctrl-U clears the filter. Escape or Ctrl-C cancels.
 
-## Set up Fish
-
-Run `go install ./cmd/dragoon` and ensure your Go binary directory is on PATH. Add the following to `~/.config/fish/config.fish` for new sessions.
-
-```fish
-if status is-interactive
-    dragoon init fish | source
-end
-```
-
-Dragoon skips shortcuts already taken by another command, function or abbreviation. To keep zoxide's `z` and `zi`, use `dragoon init fish --cmd d | source` instead. Both tools can record visits while loaded. To switch fully, replace the zoxide initialization line with Dragoon's and open a new shell.
-
-The Fish integration performs the actual directory change. In scripts, `dragoon query api` prints a path. Use `dragoon query -ls` to list paths with scores and `dragoon --help` for all flags.
+The shell integration changes the current directory. In scripts, `dragoon query api` prints a path. Use `dragoon query -ls` to list paths with scores and `dragoon --help` for all flags.
 
 ## History
 
@@ -67,6 +63,6 @@ go test -race ./...
 go vet ./...
 ```
 
-The Fish integration tests use temporary homes and a pseudoterminal. They skip when Fish is unavailable. See [the project plan](PLAN.md) for the roadmap, including Bash and Zsh support.
+The integration tests use temporary homes and pseudoterminals. Tests for each shell skip when that shell is unavailable. See [the project plan](PLAN.md) for the roadmap.
 
 The name comes from the Dragoon job in Final Fantasy and its Jump ability.

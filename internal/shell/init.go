@@ -1,8 +1,8 @@
-// Package shell emits the Fish functions that can change the caller's directory.
+// Package shell emits functions that change the calling shell's directory.
 package shell
 
 import (
-	_ "embed"
+	"embed"
 	"errors"
 	"fmt"
 	"io"
@@ -10,19 +10,29 @@ import (
 	"text/template"
 )
 
-//go:embed init.fish
-var fish string
+//go:embed init.fish init.sh init.bash init.zsh
+var scripts embed.FS
 
 var identifier = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z_0-9]*$`)
 
 func Init(args []string, out io.Writer) error {
-	if len(args) == 0 || args[0] != "fish" {
-		return errors.New("usage: dragoon init fish [--cmd PREFIX]")
+	const usage = "usage: dragoon init {fish|bash|zsh} [--cmd PREFIX]"
+	if len(args) == 0 {
+		return errors.New(usage)
+	}
+	var files []string
+	switch args[0] {
+	case "fish":
+		files = []string{"init.fish"}
+	case "bash", "zsh":
+		files = []string{"init." + args[0], "init.sh"}
+	default:
+		return errors.New(usage)
 	}
 	prefixes := []string{"d", "z"}
 	if len(args) > 1 {
 		if len(args) != 3 || args[1] != "--cmd" {
-			return errors.New("usage: dragoon init fish [--cmd PREFIX]")
+			return errors.New(usage)
 		}
 		name := args[2]
 		if !identifier.MatchString(name) || name == "dragoon" || name == "cd" {
@@ -30,7 +40,7 @@ func Init(args []string, out io.Writer) error {
 		}
 		prefixes = []string{name}
 	}
-	t, err := template.New("init.fish").Parse(fish)
+	t, err := template.ParseFS(scripts, files...)
 	if err != nil {
 		return err
 	}

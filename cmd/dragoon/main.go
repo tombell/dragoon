@@ -20,7 +20,7 @@ import (
 
 const help = `Dragoon — jump to a directory
 
-  dragoon init fish [--cmd PREFIX]  Print shell integration
+  dragoon init {fish|bash|zsh} [--cmd PREFIX]
   dragoon add [--] PATH...         Record visits
   dragoon remove [--] PATH...      Forget directories
   dragoon query [FLAGS] [--] [WORDS...]
@@ -35,7 +35,10 @@ Query flags
       --base-dir DIR   Limit results to a subtree
       --exclude DIR    Skip a directory
 
-In Fish, run "dragoon init fish | source" to enable dragoon, d, di, z and zi.`
+Enable dragoon, d, di, z and zi in your shell
+  Fish   dragoon init fish | source
+  Bash   eval "$(dragoon init bash)"
+  Zsh    eval "$(dragoon init zsh)"`
 
 var version = "dev"
 
@@ -108,7 +111,7 @@ func run(args []string, out io.Writer) error {
 		defer f.Close()
 		return db.ImportZoxide(f)
 	default:
-		return fmt.Errorf("unknown command %q (for jumps, run 'dragoon init fish | source')", cmd)
+		return fmt.Errorf("unknown command %q (for jumps, see shell setup in 'dragoon --help')", cmd)
 	}
 }
 

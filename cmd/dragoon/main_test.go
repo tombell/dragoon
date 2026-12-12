@@ -40,7 +40,11 @@ func TestQueryCLI(t *testing.T) {
 	check(second+"\n", "query", "--all", "api")
 	check("", "remove", second, first)
 	check("", "query", "-la")
-	for _, args := range [][]string{{"query", "absent"}, {"query", "-li"}, {"query", "--unknown"}, {"add", ""}, {"init", "fish", "--cmd", "x; echo unsafe"}} {
+	for _, args := range [][]string{
+		{"query", "absent"}, {"query", "-li"}, {"query", "--unknown"}, {"add", ""},
+		{"init"}, {"init", "sh"}, {"init", "bash", "--cmd"}, {"init", "zsh", "--cmd", "cd"},
+		{"init", "fish", "--cmd", "x; echo unsafe"}, {"init", "bash", "--cmd", "x; echo unsafe"},
+	} {
 		var out bytes.Buffer
 		if err := run(args, &out); err == nil || out.Len() != 0 {
 			t.Errorf("%q returned %q, %v", args, out.String(), err)
