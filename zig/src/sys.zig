@@ -73,7 +73,7 @@ pub fn close(fd: c.fd_t) void {
     _ = c.close(fd);
 }
 
-pub const OpenMode = enum { read, write_create, write_truncate, read_write };
+pub const OpenMode = enum { read, write_create, write_truncate };
 
 /// Returns null when the file does not exist and `missing_ok` is set.
 pub fn open(path: [:0]const u8, mode: OpenMode, missing_ok: bool) Error!?c.fd_t {
@@ -81,7 +81,6 @@ pub fn open(path: [:0]const u8, mode: OpenMode, missing_ok: bool) Error!?c.fd_t 
         .read => .{ .ACCMODE = .RDONLY, .CLOEXEC = true },
         .write_create => .{ .ACCMODE = .WRONLY, .CREAT = true, .CLOEXEC = true },
         .write_truncate => .{ .ACCMODE = .WRONLY, .CREAT = true, .TRUNC = true, .CLOEXEC = true },
-        .read_write => .{ .ACCMODE = .RDWR, .CLOEXEC = true },
     };
     while (true) {
         const fd = c.open(path.ptr, flags, @as(c.mode_t, 0o600));
