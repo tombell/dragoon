@@ -9,7 +9,7 @@ add-zsh-hook chpwd __dragoon_visit
 __dragoon_complete() {
     if (( CURRENT == 2 )); then
         if [[ $words[1] == dragoon ]]; then
-            compadd init add remove query edit import help
+            compadd init add remove query edit import export help
         fi
         _files -/
         return

@@ -88,6 +88,7 @@ Dragoon keeps its own history in `$XDG_DATA_HOME/dragoon/history.db`, defaulting
 - `dragoon add PATH` records a visit. `dragoon remove PATH` forgets the directory.
 - `dragoon edit` opens the history editor. Ctrl-W raises the rank, Ctrl-S lowers it, Ctrl-D removes an entry, and Ctrl-R reloads. Changes save immediately. Escape closes the editor. Removing an entry leaves the directory on disk.
 - `dragoon import zoxide /path/to/db.txt` reads a zoxide 0.11 text database into empty Dragoon history. Run it before recording visits if you want to migrate. The source file stays unchanged.
+- `dragoon export` prints history in the same format, including missing directories. Redirect it to a file to back up history or import it into another build.
 
 | Environment variable       | Effect                                                                                                             |
 | -------------------------- | ------------------------------------------------------------------------------------------------------------------ |

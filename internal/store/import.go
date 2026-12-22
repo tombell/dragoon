@@ -52,3 +52,18 @@ func (db DB) ImportZoxide(r io.Reader) error {
 		return writeTotal(b, total)
 	})
 }
+
+// ExportZoxide writes history in the format ImportZoxide reads. Ranks keep full
+// precision so another build can import them unchanged.
+func (db DB) ExportZoxide(w io.Writer) error {
+	all, err := db.Snapshot()
+	if err != nil {
+		return err
+	}
+	for _, e := range all {
+		if _, err := fmt.Fprintf(w, "%d\t%s\t%s\n", e.Last, strconv.FormatFloat(e.Rank, 'f', -1, 64), e.Path); err != nil {
+			return err
+		}
+	}
+	return nil
+}

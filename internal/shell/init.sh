@@ -36,7 +36,7 @@ __dragoon_pick() {
 
 __dragoon_subcommand() {
     case $1 in
-        init|add|remove|query|edit|import|help|--help|-h|--version|-V) return 0 ;;
+        init|add|remove|query|edit|import|export|help|--help|-h|--version|-V) return 0 ;;
         *) return 1 ;;
     esac
 }
