@@ -36,7 +36,7 @@ pub enum Input {
 priv const ENTER_SCREEN: str = "\x1b[?1049h"
 priv const LEAVE_SCREEN: str = "\x1b[0m\x1b[?25h\x1b[?1049l"
 
-pub fn Terminal.open() -> Terminal needs { std.sys.Fs, std.sys.Tty, std.sys.Signals } fails { dragoon.Fault, std.sys.IoError } {
+pub fn Terminal.open() -> Terminal needs { std.sys.Fs, std.sys.Tty, std.sys.Signals, std.sys.Stdio } fails { dragoon.Fault, std.sys.IoError } {
     let fd = try { std.sys.Fs.open("/dev/tty", .ReadWrite)? } catch {
         std.sys.IoError { kind, .. } => fail dragoon.Fault { text: "open controlling terminal: ${kind.message()}" }
     }
@@ -49,21 +49,32 @@ pub fn Terminal.open() -> Terminal needs { std.sys.Fs, std.sys.Tty, std.sys.Sign
     Terminal { fd: move fd, saved, signals: move signals }
 }
 
-/// Leaves the alternate screen and restores the terminal's settings.
-pub fn Terminal.close(move t: Terminal) needs { std.sys.Fs, std.sys.Tty, std.sys.Signals } {
+/// Leaves the alternate screen and restores the terminal's settings. Failures go
+/// to stderr so that every step runs and the picker keeps its result.
+pub fn Terminal.close(move t: Terminal) needs { std.sys.Fs, std.sys.Tty, std.sys.Signals, std.sys.Stdio } {
     let Terminal { fd, saved, signals } = move t
-    let _ = try std.sys.Fs.write_all(fd, LEAVE_SCREEN)
+    try { std.sys.Fs.write_all(fd, LEAVE_SCREEN)? } catch {
+        std.sys.IoError { kind, .. } => warn("leave alternate screen", kind)
+    }
     restore(fd, saved)
     close_signals(move signals)
     std.sys.Fs.close_quiet(move fd)
 }
 
-priv fn restore(fd: std.os.Fd, saved: std.sys.TtyMode) needs { std.sys.Tty } {
-    let _ = try std.sys.Tty.restore(fd, saved)
+priv fn restore(fd: std.os.Fd, saved: std.sys.TtyMode) needs { std.sys.Tty, std.sys.Stdio } {
+    try { std.sys.Tty.restore(fd, saved)? } catch {
+        std.sys.IoError { kind, .. } => warn("restore terminal", kind)
+    }
 }
 
-priv fn close_signals(move signals: std.sys.SignalWatcher) needs { std.sys.Signals } {
-    let _ = try std.sys.Signals.close(move signals)
+priv fn close_signals(move signals: std.sys.SignalWatcher) needs { std.sys.Signals, std.sys.Stdio } {
+    try { std.sys.Signals.close(move signals)? } catch {
+        std.sys.IoError { kind, .. } => warn("restore signal handlers", kind)
+    }
+}
+
+priv fn warn(action: str, kind: std.sys.IoKind) needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("dragoon: $action: ${kind.message()}")
 }
 
 pub fn Terminal.size(t: Terminal) -> std.sys.Winsize needs { std.sys.Tty } fails { std.sys.IoError } {

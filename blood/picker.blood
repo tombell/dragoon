@@ -8,7 +8,7 @@ priv const IDLE_MS: i64 = 250
 /// Lets the user choose a row while `source` is still filling. Rows arrive best
 /// first, and the channel closes after the last one.
 pub fn pick(source: std.sync.Channel<dragoon.search.Row>) -> dragoon.search.Row
-    needs { std.sys.Fs, std.sys.Tty, std.sys.Signals, std.sys.Clock, dragoon.terminal.Select }
+    needs { std.sys.Fs, std.sys.Tty, std.sys.Signals, std.sys.Clock, std.sys.Stdio, dragoon.terminal.Select }
     fails { dragoon.Fault, dragoon.Cancelled, std.sys.IoError } {
     let m = Model { loading: true }
     // Wait briefly for a usable path so ordinary misses need no terminal. A
@@ -61,7 +61,7 @@ priv fn no_match() -> dragoon.Fault { dragoon.Fault { text: "no match found" } }
 
 /// Lets the user change the history until they press Escape.
 pub fn edit(db: dragoon.store.Db)
-    needs { std.sys.Fs, std.sys.Tty, std.sys.Signals, std.sys.Clock, dragoon.terminal.Select }
+    needs { std.sys.Fs, std.sys.Tty, std.sys.Signals, std.sys.Clock, std.sys.Stdio, dragoon.terminal.Select }
     fails { dragoon.Fault, dragoon.Cancelled, std.sys.IoError } {
     let m = Model.new(every_row(db)?, true)
     let term = dragoon.terminal.Terminal.open()?
