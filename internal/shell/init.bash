@@ -25,7 +25,7 @@ __dragoon_complete() {
     COMPREPLY=()
     if (( COMP_CWORD == 1 )); then
         if [[ $1 == dragoon ]]; then
-            COMPREPLY=( $(compgen -W 'init add remove query edit import help' -- "$2") )
+            COMPREPLY=( $(compgen -W 'init add remove query edit import export help' -- "$2") )
         fi
         if (( BASH_VERSINFO[0] >= 4 )); then
             compopt -o dirnames

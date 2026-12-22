@@ -41,7 +41,7 @@ end
 function dragoon
     if set -q argv[1]
         switch "$argv[1]"
-            case init add remove query edit import help --help -h --version -V
+            case init add remove query edit import export help --help -h --version -V
                 command dragoon $argv
                 return $status
             case -i --interactive
@@ -63,7 +63,7 @@ function __dragoon_complete
     test "$buffer" = (commandline --current-process | string collect); or return
     test -z (commandline --current-token | string collect); or return
     test (commandline --cursor) -eq (string length -- "$buffer"); or return
-    if test "$words[1]" = dragoon; and contains -- "$words[2]" init add remove query edit import help
+    if test "$words[1]" = dragoon; and contains -- "$words[2]" init add remove query edit import export help
         return
     end
     set -l dest (command dragoon query -i --exclude "$PWD" -- $words[2..] 2>/dev/null)
@@ -77,7 +77,7 @@ end
 
 if not set -q __dragoon_completions
     complete --command dragoon --no-files --arguments '(__dragoon_complete)'
-    complete --command dragoon --condition __fish_use_subcommand --arguments 'init add remove query edit import help'
+    complete --command dragoon --condition __fish_use_subcommand --arguments 'init add remove query edit import export help'
     set -g __dragoon_completions 1
 end
 {{range .}}

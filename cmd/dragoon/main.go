@@ -27,6 +27,7 @@ const help = `Dragoon — jump to a directory
   dragoon query [FLAGS] [--] [WORDS...]
   dragoon edit                     Manage history
   dragoon import zoxide FILE       Read a zoxide 0.11 db.txt into empty history
+  dragoon export                   Print history in the format import reads
 
 Query flags
   -i, --interactive    Pick a match
@@ -111,6 +112,11 @@ func run(args []string, out io.Writer) error {
 		}
 		defer f.Close()
 		return db.ImportZoxide(f)
+	case "export":
+		if len(args) != 0 {
+			return errors.New("usage: dragoon export")
+		}
+		return db.ExportZoxide(out)
 	default:
 		return fmt.Errorf("unknown command %q (for jumps, see shell setup in 'dragoon --help')", cmd)
 	}

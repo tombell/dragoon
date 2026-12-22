@@ -44,7 +44,7 @@ end
 function dragoon
     if set -q argv[1]
         switch "$argv[1]"
-            case init add remove query edit import help --help -h --version -V
+            case init add remove query edit import export help --help -h --version -V
                 command dragoon $argv
                 return $status
             case -i --interactive
@@ -66,7 +66,7 @@ function __dragoon_complete
     test "$buffer" = (commandline --current-process | string collect); or return
     test -z (commandline --current-token | string collect); or return
     test (commandline --cursor) -eq (string length -- "$buffer"); or return
-    if test "$words[1]" = dragoon; and contains -- "$words[2]" init add remove query edit import help
+    if test "$words[1]" = dragoon; and contains -- "$words[2]" init add remove query edit import export help
         return
     end
     set -l dest (command dragoon query -i --exclude "$PWD" -- $words[2..] 2>/dev/null)
@@ -80,7 +80,7 @@ end
 
 if not set -q __dragoon_completions
     complete --command dragoon --no-files --arguments '(__dragoon_complete)'
-    complete --command dragoon --condition __fish_use_subcommand --arguments 'init add remove query edit import help'
+    complete --command dragoon --condition __fish_use_subcommand --arguments 'init add remove query edit import export help'
     set -g __dragoon_completions 1
 end
 {{range .}}
@@ -136,7 +136,7 @@ __dragoon_pick() {
 
 __dragoon_subcommand() {
     case $1 in
-        init|add|remove|query|edit|import|help|--help|-h|--version|-V) return 0 ;;
+        init|add|remove|query|edit|import|export|help|--help|-h|--version|-V) return 0 ;;
         *) return 1 ;;
     esac
 }
@@ -195,7 +195,7 @@ __dragoon_complete() {
     COMPREPLY=()
     if (( COMP_CWORD == 1 )); then
         if [[ $1 == dragoon ]]; then
-            COMPREPLY=( $(compgen -W 'init add remove query edit import help' -- "$2") )
+            COMPREPLY=( $(compgen -W 'init add remove query edit import export help' -- "$2") )
         fi
         if (( BASH_VERSINFO[0] >= 4 )); then
             compopt -o dirnames
@@ -236,7 +236,7 @@ add-zsh-hook chpwd __dragoon_visit
 __dragoon_complete() {
     if (( CURRENT == 2 )); then
         if [[ $words[1] == dragoon ]]; then
-            compadd init add remove query edit import help
+            compadd init add remove query edit import export help
         fi
         _files -/
         return

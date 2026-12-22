@@ -251,3 +251,19 @@ func TestImportAcrossProcesses(t *testing.T) {
 		t.Fatalf("import source changed: %q, %v", got, err)
 	}
 }
+
+func TestExportRoundTrip(t *testing.T) {
+	cli := newCLI(t)
+	if got := cli.run(t, "export"); got != "" {
+		t.Fatalf("empty export: %q", got)
+	}
+	history := "1600000000\t0.30000000000000004\t/gone/a\ttab\n1700000000\t1234567\t/gone/école\n"
+	file := cli.home + "/history.txt"
+	if err := os.WriteFile(file, []byte(history), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cli.run(t, "import", "zoxide", file)
+	if got := cli.run(t, "export"); got != history {
+		t.Fatalf("export: got %q, want %q", got, history)
+	}
+}
