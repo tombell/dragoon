@@ -256,6 +256,18 @@ pub fn Db.import_zoxide(db: Db, source: str) needs { std.sys.Fs, std.sys.Clock }
     }?
 }
 
+/// Every entry in the format `import_zoxide` reads. Ranks keep full precision
+/// so another build can import them unchanged.
+pub fn Db.export_zoxide(db: Db) -> str needs { std.sys.Fs } fails { dragoon.Fault, std.sys.IoError } {
+    let out: str = ""
+    for e in db.snapshot()? {
+        out.push("${e.last}\t")
+        std.text.push_f64_shortest_compact(mut out, e.rank)
+        out.push("\t${e.path}\n")
+    }
+    out
+}
+
 /// Each line is a timestamp, a rank and a path, which may itself contain tabs.
 priv fn parse_zoxide(source: str) -> History fails { dragoon.Fault } {
     let h = History {}
