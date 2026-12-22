@@ -1,0 +1,16 @@
+namespace dragoon
+
+priv fn flags_of(args: [str]) -> str fails { Fault } {
+    let f = parse_flags(args)?
+    "${f.list} ${f.interactive} ${f.score} ${f.query.all} [${f.query.base}] [${f.query.exclude}] ${std.text.join(f.query.words, ",")}"
+}
+
+test "query flags parse like Go" {
+    assert flags_of(["-ls", "--base-dir", "/w", "-exclude=/x", "api", "-i"])? == "true false true false [/w] [/x] api,-i"
+    assert flags_of(["--all", "--", "-api"])? == "false false false true [] [] -api"
+    assert flags_of(["-l=false", "--score=T", "-"])? == "false false true false [] [] -"
+    let bad: Vec<Vec<str>> = [["--unknown"], ["--exclude"], ["-l=maybe"], ["-lx"], ["---l"], ["-=x"]]
+    for args in bad {
+        assert (try flags_of(args)).is_err()
+    }
+}

@@ -1,0 +1,112 @@
+/// Present ranked directories on the controlling terminal.
+namespace dragoon.picker
+
+priv const FRAME_MS: i64 = 16
+/// How often an idle picker looks for a resized window.
+priv const IDLE_MS: i64 = 250
+
+/// Lets the user choose a row while `source` is still filling. Rows arrive best
+/// first, and the channel closes after the last one.
+pub fn pick(source: std.sync.Channel<dragoon.search.Row>) -> dragoon.search.Row
+    needs { std.sys.Fs, std.sys.Tty, std.sys.Signals, std.sys.Clock, dragoon.terminal.Select }
+    fails { dragoon.Fault, dragoon.Cancelled, std.sys.IoError } {
+    let m = Model { loading: true }
+    // Wait briefly for a usable path so ordinary misses need no terminal. A
+    // stalled mount must still let the user open the picker and cancel.
+    m.receive(source, 2 * FRAME_MS)
+    if m.is_exhausted() { fail no_match() }
+    let term = dragoon.terminal.Terminal.open()?
+    defer dragoon.terminal.Terminal.close(move term)
+    let size = term.size()?
+    let drawn: u64 = 0
+    let stale = true
+    loop {
+        let now = std.sys.Clock.now()
+        if stale && (!m.loading || now - drawn >= FRAME_MS.to_u64() * MS) {
+            term.write(m.draw(size.cols.to_u64(), size.rows.to_u64()))?
+            drawn = now
+            stale = false
+        }
+        match term.read(if m.loading { 0 } else { IDLE_MS })? {
+            .Signal => fail dragoon.Cancelled {}
+            .Timeout => {}
+            .Bytes(input) => {
+                for key in dragoon.keys.parse(input) {
+                    match m.press(key) {
+                        .Accept => if m.selected() is .Some(row) { return row }
+                        .Cancel | .Close => fail dragoon.Cancelled {}
+                        .Stay | .Edit(_) => {}
+                    }
+                }
+                stale = true
+                drawn = 0
+            }
+        }
+        if m.loading {
+            let selectable = !m.visible.is_empty()
+            if m.receive(source, FRAME_MS) { stale = true }
+            if m.is_exhausted() { fail no_match() }
+            // Draw the first match right away. Later batches share a frame.
+            if !selectable && !m.visible.is_empty() { drawn = 0 }
+        }
+        let latest = term.size()?
+        if latest != size {
+            size = latest
+            stale = true
+        }
+    }
+}
+
+priv fn no_match() -> dragoon.Fault { dragoon.Fault { text: "no match found" } }
+
+/// Lets the user change the history until they press Escape.
+pub fn edit(db: dragoon.store.Db)
+    needs { std.sys.Fs, std.sys.Tty, std.sys.Signals, std.sys.Clock, dragoon.terminal.Select }
+    fails { dragoon.Fault, dragoon.Cancelled, std.sys.IoError } {
+    let m = Model.new(every_row(db)?, true)
+    let term = dragoon.terminal.Terminal.open()?
+    defer dragoon.terminal.Terminal.close(move term)
+    let size = term.size()?
+    let stale = true
+    loop {
+        if stale { term.write(m.draw(size.cols.to_u64(), size.rows.to_u64()))? }
+        stale = false
+        match term.read(IDLE_MS)? {
+            .Signal => fail dragoon.Cancelled {}
+            .Timeout => {}
+            .Bytes(input) => {
+                for key in dragoon.keys.parse(input) {
+                    match m.press(key) {
+                        .Close => return
+                        .Cancel => fail dragoon.Cancelled {}
+                        .Edit(action) => {
+                            if m.selected() is .Some(row) { perform(db, action, row.path)? }
+                            m.refresh(every_row(db)?)
+                        }
+                        .Stay | .Accept => {}
+                    }
+                }
+                stale = true
+            }
+        }
+        let latest = term.size()?
+        if latest != size {
+            size = latest
+            stale = true
+        }
+    }
+}
+
+priv fn perform(db: dragoon.store.Db, action: Action, path: str) needs { std.sys.Fs, std.sys.Clock } fails { dragoon.Fault, std.sys.IoError } {
+    match action {
+        .Reload => {}
+        .RankUp => db.adjust(path, 1.0)?
+        .RankDown => db.adjust(path, -1.0)?
+        .Remove => db.remove([path.clone()])?
+    }
+}
+
+priv fn every_row(db: dragoon.store.Db) -> Vec<dragoon.search.Row> needs { std.sys.Fs, std.sys.Clock } fails { dragoon.Fault, std.sys.IoError } {
+    let q = dragoon.search.Query { all: true }
+    q.rank(db.snapshot()?, dragoon.unix_seconds())
+}

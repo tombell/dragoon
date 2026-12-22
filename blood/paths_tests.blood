@@ -1,0 +1,37 @@
+namespace dragoon.paths
+
+test "glob like Go" {
+    let cases: Vec<(str, str, bool)> = [
+        ("/tmp/skip*", "/tmp/skip-this", true),
+        ("/tmp/*", "/tmp/a/b", false),
+        ("/tmp/*/b", "/tmp/a/b", true),
+        ("/tmp/*b*c", "/tmp/abbc", true),
+        ("/tmp/*b", "/tmp/abab", true),
+        ("/h/[a-c]?", "/h/bx", true),
+        ("/h/[^a-c]", "/h/b", false),
+        ("/h/?", "/h/日", true),
+        ("/h/[あ-ん]", "/h/か", true),
+        (r"/h/\*", "/h/*", true),
+        (r"/h/\*", "/h/x", false),
+        ("", "", true),
+    ]
+    for (pattern, name, want) in cases {
+        assert glob(pattern, name)? == want
+    }
+}
+
+test "glob reports syntax errors even after a mismatch" {
+    for pattern in ["/h/[", "/h/x[", "/h/[]", "/h/[a-]", r"/h/\", "/other/*/[z"] {
+        assert (try glob(pattern, "/h/y")).is_err()
+    }
+}
+
+test "absolute cleans like Go" {
+    provide { std.sys.Host } {
+        let cases: Vec<(str, str)> = [("/a/./b/../c/", "/a/c"), ("/../a", "/a"), ("//", "/"), ("/a//b", "/a/b")]
+        for (path, want) in cases {
+            assert absolute(path)? == want
+        }
+        assert absolute("x/../y")? == "${absolute(".")?}/y"
+    }
+}

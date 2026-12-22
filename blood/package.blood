@@ -1,0 +1,9 @@
+/// Dragoon in Blood, for comparison with the Go, Rust and Zig builds.
+/// `select` waits on the terminal because poll(2) does not wake for /dev/tty on macOS.
+Package {
+    name: "dragoon"
+    version: "0.0.0"
+    toolchain: "0.0.19"
+    entry: "dragoon.main"
+    ffi: Ffi { symbols: ["select"] }
+}

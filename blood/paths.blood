@@ -1,0 +1,164 @@
+/// Lexical path helpers matching Go's path/filepath on Unix.
+namespace dragoon.paths
+
+/// Go's `filepath.Abs`: join with the working directory and clean.
+pub fn absolute(path: str) -> str needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+    if path.starts_with("/") { return std.path.normalize(path) }
+    std.path.normalize("${working_dir()?}/$path")
+}
+
+/// Go's `os.Getwd` prefers `$PWD` when it names the current directory, which
+/// keeps logical paths through symlinks.
+priv fn working_dir() -> str needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+    if std.sys.Env.var("PWD") is .Some(pwd) && pwd.starts_with("/") {
+        let named = (try stat(pwd)).ok()
+        let current = stat(".")?
+        if named is .Some(st) && st.dev == current.dev && st.inode == current.inode { return pwd }
+    }
+    std.sys.Fs.resolve(".")?
+}
+
+/// Metadata for `path`, following symlinks.
+pub fn stat(path: str) -> std.sys.Stat needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))?
+}
+
+pub fn is_dir(path: str) -> bool needs { std.sys.Fs } {
+    (try stat(path)) is .Ok(st) && st.kind is .Dir
+}
+
+pub fn resolve_symlinks() -> bool needs { std.sys.Env } {
+    std.sys.Env.var("DRAGOON_RESOLVE_SYMLINKS") is .Some(v) && v == "1"
+}
+
+/// Go's `filepath.EvalSymlinks`, which fails when any component is missing.
+pub fn physical(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let _ = stat(path)?
+    std.sys.Fs.resolve(path)?
+}
+
+/// A malformed glob pattern.
+@derive(Copy)
+pub struct BadPattern {}
+
+/// Go's `filepath.Match`: `*` and `?` stay within one path component.
+pub fn glob(pattern: str, name: str) -> bool fails { BadPattern } {
+    let p: u64 = 0
+    let n: u64 = 0
+    while p < pattern.len() {
+        let chunk = next_chunk(pattern, p)
+        p = chunk.end
+        let last = p == pattern.len()
+        if chunk.star && chunk.start == chunk.end {
+            return !name[n..].contains("/")
+        }
+        // A star may skip any bytes before the next separator. The final chunk
+        // must also reach the end of the name.
+        let matched: Option<u64> = .None
+        let from = n
+        loop {
+            if match_chunk(pattern[chunk.start..chunk.end], name, from)? is .Some(end) && (!last || end == name.len()) {
+                matched = .Some(end)
+                break
+            }
+            if !chunk.star || from == name.len() || name.byte(from) == '/' { break }
+            from = next_char(name, from)
+        }
+        if matched is .Some(end) {
+            n = end
+        } else {
+            // Report syntax errors in the rest of the pattern before failing.
+            while p < pattern.len() {
+                let rest = next_chunk(pattern, p)
+                p = rest.end
+                let _ = match_chunk(pattern[rest.start..rest.end], "", 0)?
+            }
+            return false
+        }
+    }
+    n == name.len()
+}
+
+@derive(Copy)
+priv struct Chunk {
+    star: bool
+    start: u64
+    end: u64
+}
+
+/// The next run without an unquoted `*`, and whether stars came before it.
+priv fn next_chunk(pattern: str, at: u64) -> Chunk {
+    let bytes: [u8] = pattern
+    let start = at
+    while start < bytes.len() && bytes[start] == '*' { start += 1 }
+    let end = start
+    let in_range = false
+    while end < bytes.len() {
+        let c = bytes[end]
+        if c == '*' && !in_range { break }
+        if c == '\\' && end + 1 < bytes.len() { end += 1 }
+        if c == '[' { in_range = true }
+        if c == ']' { in_range = false }
+        end += 1
+    }
+    Chunk { star: start > at, start, end }
+}
+
+/// The offset after a match of `chunk` at `name[from..]`. Scans the whole
+/// chunk even after a mismatch so syntax errors are always reported.
+priv fn match_chunk(chunk: str, name: str, from: u64) -> Option<u64> fails { BadPattern } {
+    let c: u64 = 0
+    let n = from
+    let failed = false
+    while c < chunk.len() {
+        if n >= name.len() { failed = true }
+        let got: u32 = if failed { 0 } else { std.text.scalar_at(name, n) }
+        let kind = chunk.byte(c)
+        if kind == '[' {
+            c += 1
+            let negated = c < chunk.len() && chunk.byte(c) == '^'
+            if negated { c += 1 }
+            let matched = false
+            let ranges: u64 = 0
+            while !(ranges > 0 && c < chunk.len() && chunk.byte(c) == ']') {
+                let lo = range_char(chunk, mut c)?
+                let hi = lo
+                if chunk.byte(c) == '-' {
+                    c += 1
+                    hi = range_char(chunk, mut c)?
+                }
+                if lo <= got && got <= hi { matched = true }
+                ranges += 1
+            }
+            c += 1
+            if matched == negated { failed = true }
+        } else if kind == '?' {
+            if got == '/' { failed = true }
+            c += 1
+        } else {
+            if kind == '\\' { c += 1 }
+            if c == chunk.len() { fail BadPattern {} }
+            if got != std.text.scalar_at(chunk, c) { failed = true }
+            c = next_char(chunk, c)
+        }
+        if !failed { n = next_char(name, n) }
+    }
+    if failed { .None } else { .Some(n) }
+}
+
+/// One possibly escaped character of a `[...]` range. More must follow it.
+priv fn range_char(chunk: str, mut at: u64) -> u32 fails { BadPattern } {
+    if at >= chunk.len() || chunk.byte(at) == '-' || chunk.byte(at) == ']' { fail BadPattern {} }
+    if chunk.byte(at) == '\\' { at += 1 }
+    if at >= chunk.len() { fail BadPattern {} }
+    let got = std.text.scalar_at(chunk, at)
+    at = next_char(chunk, at)
+    if at >= chunk.len() { fail BadPattern {} }
+    got
+}
+
+priv fn next_char(s: str, at: u64) -> u64 {
+    let end = at + 1
+    while end < s.len() && !s.is_char_boundary(end) { end += 1 }
+    end
+}

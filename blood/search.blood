@@ -1,0 +1,84 @@
+/// Match ordered path fragments and rank directory visits.
+namespace dragoon.search
+
+pub struct Row {
+    pub path: str
+    pub score: f64
+}
+
+pub struct Query {
+    pub words: Vec<str> = []
+    pub base: str = ""
+    pub exclude: str = ""
+    pub all: bool = false
+}
+
+priv const HOUR: i64 = 3600
+
+/// Weigh a visit's rank by its age. `now` and `e.last` are Unix seconds.
+priv fn score(e: dragoon.store.Entry, now: i64) -> f64 {
+    let age = now - e.last
+    if age < HOUR { return e.rank * 4.0 }
+    if age < 24 * HOUR { return e.rank * 2.0 }
+    if age < 7 * 24 * HOUR { return e.rank / 2.0 }
+    e.rank / 4.0
+}
+
+/// Whether lowercase `terms` appear in order, the last one in the final component.
+priv fn matches(path: str, terms: [str]) -> bool {
+    if terms.len() == 0 { return true }
+    let lowered = path.lower()
+    let end = lowered.len()
+    // Search from the right so the last term can reach the final component.
+    let i = terms.len()
+    while i > 0 {
+        i -= 1
+        let rest: view str = lowered[..end]
+        let .Ok(pos) = try rest.rfind(terms[i]) else { return false }
+        if i == terms.len() - 1 {
+            let after: view str = rest[pos + terms[i].len()..]
+            if after.contains("/") { return false }
+        }
+        end = pos
+    }
+    true
+}
+
+/// The matching entries as scored rows, best first. This never touches the
+/// filesystem, so the caller decides which rows need their directory checked.
+pub fn Query.rank(q: Query, move entries: Vec<dragoon.store.Entry>, now: i64) -> Vec<Row> {
+    let terms = [word.lower() for word in q.words]
+    let inside = if q.base.ends_with("/") { q.base.clone() } else { "${q.base}/" }
+    let found: Vec<dragoon.store.Entry> = []
+    for e in move entries {
+        if e.path == q.exclude { continue }
+        if !q.base.is_empty() && e.path != q.base && !e.path.starts_with(inside) { continue }
+        if !matches(e.path, terms) { continue }
+        let rank = score(e, now)
+        found.push(dragoon.store.Entry { rank, ..e })
+    }
+    found.sort_by { a, b =>
+        if a.rank != b.rank {
+            if a.rank > b.rank { .Less } else { .Greater }
+        } else if a.last != b.last {
+            b.last.cmp(a.last)
+        } else {
+            a.path.cmp(b.path)
+        }
+    }
+    let rows: Vec<Row> = Vec.with_capacity(found.len())
+    for e in move found {
+        rows.push(Row { path: e.path, score: e.rank })
+    }
+    rows
+}
+
+/// Sends rows whose directory exists in rank order, until `out` closes.
+pub fn scan(rows: [Row], all: bool, out: std.sync.Channel<Row>) needs { std.sys.Fs } {
+    for row in rows {
+        if out.is_closed() { return }
+        if !all && !dragoon.paths.is_dir(row.path) { continue }
+        if out.send(row.clone()).is_err() { return }
+    }
+    out.close()
+}

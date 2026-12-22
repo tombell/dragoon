@@ -1,0 +1,75 @@
+/// Decode raw terminal input into the keys the picker uses.
+namespace dragoon.keys
+
+@derive(Copy, Eq, Show)
+pub enum Key {
+    Up
+    Down
+    Enter
+    Escape
+    Backspace
+    /// Control with a lowercase letter or symbol, as in `Ctrl('w')`.
+    Ctrl(u8)
+    Char(u32)
+}
+
+priv const ESC: u8 = 0x1b
+
+/// Every key in one read. A lone Escape at the end of a read is the Escape
+/// key. Sequences the picker doesn't use, such as Alt with a letter, are dropped.
+pub fn parse(input: [u8]) -> Vec<Key> {
+    let keys: Vec<Key> = []
+    let i: u64 = 0
+    while i < input.len() {
+        let b = input[i]
+        i += 1
+        if b == ESC {
+            if i == input.len() {
+                keys.push(.Escape)
+            } else if input[i] == '[' || input[i] == 'O' {
+                let first = i + 1
+                i = sequence_end(input, first)
+                if i == first + 1 && arrow(input[first]) is .Some(key) { keys.push(key) }
+            } else {
+                i += char_len(input[i..])
+            }
+        } else if b == '\r' || b == '\n' {
+            keys.push(.Enter)
+        } else if b == '\t' {
+            keys.push(.Down)
+        } else if b == 0x7f || b == 0x08 {
+            keys.push(.Backspace)
+        } else if b < 0x20 {
+            keys.push(.Ctrl(b + 0x60))
+        } else {
+            let end = i - 1 + char_len(input[i - 1..])
+            for c in std.text.from_utf8_lossy(input[i - 1..end]).chars() { keys.push(.Char(c)) }
+            i = end
+        }
+    }
+    keys
+}
+
+/// The offset after the final byte of a CSI or SS3 sequence.
+priv fn sequence_end(input: [u8], from: u64) -> u64 {
+    for i in from..input.len() {
+        if input[i] >= 0x40 && input[i] <= 0x7e { return i + 1 }
+    }
+    input.len()
+}
+
+priv fn arrow(final_byte: u8) -> Option<Key> {
+    match final_byte {
+        'A' | 'Z' => .Some(.Up)
+        'B' => .Some(.Down)
+        _ => .None
+    }
+}
+
+/// The length of the UTF-8 character at the start of `input`, whole or not.
+priv fn char_len(input: [u8]) -> u64 {
+    let end: u64 = 1
+    if input[0] < 0xc0 { return end }
+    while end < input.len() && end < 4 && input[end] >= 0x80 && input[end] < 0xc0 { end += 1 }
+    end
+}

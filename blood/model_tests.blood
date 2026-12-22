@@ -1,0 +1,91 @@
+namespace dragoon.picker
+
+priv fn row(path: str) -> dragoon.search.Row { dragoon.search.Row { path: path.clone(), score: 0.0 } }
+
+priv fn selected_path(m: Model) -> str {
+    if m.selected() is .Some(r) { r.path } else { "" }
+}
+
+priv fn type_text(mut m: Model, text: str) {
+    for key in dragoon.keys.parse(text) { let _ = m.press(key) }
+}
+
+test "filter and selection" {
+    let m = Model.new([row("/work/api"), row("/play/Api")], false)
+    assert m.press(.Up) == .Stay
+    assert selected_path(m) == "/play/Api"
+    m.refresh([row("/play/Api"), row("/work/api")])
+    assert m.cursor == 0
+    type_text(mut m, "api WORKx\t")
+    assert m.visible.is_empty() && m.press(.Enter) == .Stay
+    assert m.press(.Backspace) == .Stay
+    assert m.visible.len() == 1 && selected_path(m) == "/work/api"
+    type_text(mut m, "é\x7f")
+    assert m.filter == "api WORK"
+    assert m.press(.Ctrl('u')) == .Stay
+    assert m.visible.len() == 2 && selected_path(m) == "/play/Api"
+    assert m.press(.Enter) == .Accept && m.press(.Escape) == .Cancel
+}
+
+test "only the editor accepts edits, and only on a selected row" {
+    let m = Model.new([row("/a")], false)
+    assert m.press(.Ctrl('w')) == .Stay
+    let e = Model.new([row("/a")], true)
+    assert e.press(.Ctrl('w')) == .Edit(.RankUp)
+    assert e.press(.Ctrl('d')) == .Edit(.Remove)
+    assert e.press(.Enter) == .Stay && e.press(.Escape) == .Close
+    e.refresh([])
+    assert e.press(.Ctrl('d')) == .Stay && e.press(.Ctrl('r')) == .Edit(.Reload)
+}
+
+test "arriving rows keep the filtered selection" {
+    let source: std.sync.Channel<dragoon.search.Row> = std.sync.Channel.new(8)
+    let m = Model { loading: true }
+    assert !m.receive(source, 0)
+    type_text(mut m, "x")
+    for path in ["/other", "/x1", "/X2"] { let _ = source.send(row(path)) }
+    assert m.receive(source, 0)
+    type_text(mut m, "\t")
+    let _ = source.send(row("/x3"))
+    source.close()
+    assert m.receive(source, 0) && m.loading
+    assert m.visible.len() == 3 && m.cursor == 1 && selected_path(m) == "/X2"
+    assert m.receive(source, 0) && !m.loading && !m.is_exhausted()
+    source.release()
+}
+
+test "small screens clip rows and never emit control codes" {
+    let path = "/a/very/long/directory/\x1b[31m日本語"
+    let m = Model.new([row(path)], false)
+    let sizes: Vec<(u64, u64)> = [(0, 0), (1, 1), (6, 4), (60, 10)]
+    for (w, h) in sizes {
+        let frame = m.draw(w, h)
+        assert !frame.contains("\x1b[31m")
+        assert selected_path(m) == path
+    }
+    assert tail(path, 7) == "…日本語" && tail(path, 6) == "…本語" && tail("/a", 2) == "/a"
+    assert head("日本語", 5) == "日本"
+}
+
+test "scrolls to keep the cursor visible" {
+    let m = Model.new([row("/r${i}") for i in 0..10], false)
+    assert m.press(.Up) == .Stay
+    let frame = m.draw(40, 6)
+    assert m.top == 7 && frame.contains("/r9") && !frame.contains("/r6")
+}
+
+test "titles and hints follow the state" {
+    let m = Model { loading: true }
+    let loading = m.draw(60, 10)
+    assert loading.contains("0/0  loading…") && !loading.contains("No matches") && !loading.contains("Enter jump")
+    m.loading = false
+    assert m.draw(60, 10).contains("No matches")
+    let e = Model.new([row("/a")], true)
+    assert e.draw(60, 10).contains("Esc done")
+}
+
+test "scores round ties to even" {
+    assert format_score(0.25, 6) == "   0.2"
+    assert format_score(0.75, 6) == "   0.8"
+    assert format_score(12345678.0, 6) == "12345678.0"
+}

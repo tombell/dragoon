@@ -1,0 +1,11 @@
+namespace dragoon.keys
+
+test "decodes keys and drops unused sequences" {
+    assert parse(b"\x1b") == [.Escape]
+    assert parse(b"\x1b[A\x1bOB\x1b[Z\t") == [.Up, .Down, .Up, .Down]
+    assert parse(b"\x17\x1b") == [.Ctrl('w'), .Escape]
+    assert parse(b"\x1b[1;5Aa\x1bxb") == [.Char('a'), .Char('b')]
+    assert parse(b"\r\x7f\x08 ") == [.Enter, .Backspace, .Backspace, .Char(' ')]
+    assert parse("日é") == [.Char(0x65e5), .Char(0xe9)]
+    assert parse(b"\xffa") == [.Char(0xfffd), .Char('a')]
+}
