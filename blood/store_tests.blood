@@ -97,3 +97,14 @@ test "the default location follows the environment" {
         assert (try Db.default_location()).is_err()
     }
 }
+
+test "a file in place of the data directory is reported" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        std.sys.Fs.write("/data", b"x")?
+        let blocked = try { Db { dir: "/data" }.visit(["/a"], 1)?; false } catch {
+            std.sys.IoError { kind, path } => kind is .Exists && path == "/data"
+            _ => ?
+        }
+        assert blocked
+    }
+}

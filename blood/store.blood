@@ -84,9 +84,14 @@ priv fn update(mut h: History, path: str, change: Change) fails { dragoon.Fault 
     if after > 0.0 && !is_valid(e) {
         fail dragoon.Fault { text: "invalid history entry ${path.fmt_quoted()}" }
     }
-    match slot {
-        .Found(i) => if after > 0.0 { h.entries[i] = move e } else { let _ = try h.entries.remove(i) }
-        .Missing(i) => if after > 0.0 { let _ = try h.entries.insert(i, move e) }
+    try {
+        match slot {
+            .Found(i) => if after > 0.0 { h.entries[i] = move e } else { let _ = h.entries.remove(i)? }
+            .Missing(i) => if after > 0.0 { h.entries.insert(i, move e)? }
+        }
+    } catch {
+        // `find` only returns positions in range. Fail before a commit if that breaks.
+        std.NotFound {} => fail dragoon.Fault { text: "no history slot for ${path.fmt_quoted()}" }
     }
     h.total += after - before
 }
@@ -183,7 +188,9 @@ priv fn make_dirs(dir: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     if (try std.path.parent(dir)) is .Ok(parent) && parent != dir { make_dirs(parent)? }
     try { std.sys.Fs.create_dir_mode(dir, DIR_MODE)? } catch {
         // Another process may have created it first.
-        std.sys.IoError { kind, .. } if kind is .Exists => {}
+        std.sys.IoError { kind, path } if kind is .Exists => {
+            if !dragoon.paths.is_dir(dir) { fail std.sys.IoError { kind, path } }
+        }
         _ => ?
     }
 }
@@ -206,13 +213,14 @@ priv fn commit(db: Db, edit: (mut History) -> () fails E) needs { std.sys.Fs, st
 priv fn acquire(lock: std.os.Fd) needs { std.sys.Fs, std.sys.Clock } fails { dragoon.Fault, std.sys.IoError } {
     let waited: i64 = 0
     loop {
-        try {
+        let locked = try {
             std.sys.Fs.lock(lock, .ExclusiveNonBlocking)?
-            return
+            true
         } catch {
-            std.sys.IoError { kind, .. } if kind is .WouldBlock => {}
+            std.sys.IoError { kind, .. } if kind is .WouldBlock => false
             _ => ?
         }
+        if locked { return }
         if waited >= LOCK_TIMEOUT_MS { fail dragoon.Fault { text: "timed out waiting for the history lock" } }
         std.sys.Clock.sleep(std.time.millis(LOCK_POLL_MS))
         waited += LOCK_POLL_MS
