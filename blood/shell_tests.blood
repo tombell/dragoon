@@ -1,0 +1,31 @@
+namespace dragoon.shell
+
+test "templates match the Go build" {
+    provide { std.sys.SystemFs } {
+        assert FISH == std.sys.Fs.read_text("../internal/shell/init.fish")?
+        assert SH == std.sys.Fs.read_text("../internal/shell/init.sh")?
+        assert BASH == std.sys.Fs.read_text("../internal/shell/init.bash")?
+        assert ZSH == std.sys.Fs.read_text("../internal/shell/init.zsh")?
+    }
+}
+
+test "renders every shell" {
+    for name in ["fish", "bash", "zsh"] {
+        let out = init([name.clone(), "--cmd", "j"])?
+        assert !out.contains("{{")
+        assert out.contains("function ji")
+        assert !out.contains("function zi")
+        let both = init([name.clone()])?
+        assert both.contains("function di") && both.contains("function zi")
+    }
+}
+
+test "rejects bad arguments and unsafe prefixes" {
+    let cases: Vec<Vec<str>> = [
+        [], ["sh"], ["bash", "--cmd"], ["bash", "--nope", "j"],
+        ["zsh", "--cmd", "cd"], ["zsh", "--cmd", "1x"], ["fish", "--cmd", "x; echo unsafe"],
+    ]
+    for args in cases {
+        assert (try init(args)).is_err()
+    }
+}

@@ -1,0 +1,262 @@
+/// A Blood port of Dragoon for comparing performance with the Go build.
+/// Dispatch subcommands, handle streams and map errors to exit codes.
+namespace dragoon
+
+priv const HELP: str = r#"Dragoon — jump to a directory
+
+  dragoon init {fish|bash|zsh} [--cmd PREFIX]
+  dragoon add [--] PATH...         Record visits
+  dragoon remove [--] PATH...      Forget directories
+  dragoon query [FLAGS] [--] [WORDS...]
+  dragoon edit                     Manage history
+  dragoon import zoxide FILE       Read a zoxide 0.11 db.txt into empty history
+
+Query flags
+  -i, --interactive    Pick a match
+  -l, --list           Print all matches
+  -s, --score          Include scores
+  -a, --all            Include missing directories
+      --base-dir DIR   Limit results to a subtree
+      --exclude DIR    Skip a directory
+
+Enable dragoon, d, di, z and zi in your shell
+  Fish   dragoon init fish | source
+  Bash   eval "$(dragoon init bash)"
+  Zsh    eval "$(dragoon init zsh)"
+"#
+
+pub bundle System = {
+    std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemStdio, std.sys.SystemProcess,
+    std.sys.Clock.Live, std.sys.Tty.Live, std.sys.Signals.Live, std.tasks.PoolTasks, dragoon.terminal.Select,
+}
+
+pub fn main() -> u8 {
+    provide { System } {
+        try {
+            std.sys.Stdio.write_out(run(arguments()?)?)?
+            0
+        } catch {
+            Cancelled {} => CANCELLED
+            Fault { text } => complain(text)
+            std.sys.IoError { kind, path } => complain("$path: ${kind.message()}")
+        }
+    }
+}
+
+/// The exit status after the user or a signal closed the picker.
+priv const CANCELLED: u8 = 130
+
+priv fn complain(text: str) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("dragoon: $text")
+    1
+}
+
+priv fn arguments() -> Vec<str> needs { std.sys.Env } fails { Fault } {
+    let args: Vec<str> = []
+    for raw in std.os.args_bytes() {
+        let .Ok(arg) = try raw.to_str() else { fail Fault { text: "arguments must be valid UTF-8" } }
+        args.push(move arg)
+    }
+    args
+}
+
+pub fn unix_seconds() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000_000 }
+
+/// Runs one command and returns what it prints on success.
+priv fn run(all_args: [str]) -> str needs { System } fails { Fault, Cancelled, std.sys.IoError } {
+    if all_args.len() == 0 { return HELP }
+    let cmd = all_args[0].clone()
+    let args = all_args[1..]
+    match cmd {
+        "help" | "-h" | "--help" => return HELP
+        "--version" | "-V" => return "dragoon 0.0.0 (blood)\n"
+        "init" => return dragoon.shell.init(args)?
+        _ => {}
+    }
+    let db = dragoon.store.Db.default_location()?
+    match cmd {
+        "add" | "remove" => {
+            let adding = cmd == "add"
+            let words = if args.len() > 0 && args[0] == "--" { args[1..] } else { args }
+            if words.len() == 0 { fail Fault { text: "$cmd requires a directory" } }
+            let dirs = directories(words, adding)?
+            if dirs.is_empty() { return "" }
+            if adding { db.visit(dirs, unix_seconds())? } else { db.remove(dirs)? }
+        }
+        "query" => return query(db, args)?
+        "edit" => {
+            if args.len() != 0 { fail Fault { text: "usage: dragoon edit" } }
+            dragoon.picker.edit(db)?
+        }
+        "import" => {
+            if args.len() != 2 || args[0] != "zoxide" { fail Fault { text: "usage: dragoon import zoxide FILE" } }
+            let source = try { std.sys.Fs.read_text(args[1])? } catch {
+                std.Malformed { .. } => fail Fault { text: "${args[1]} is not valid UTF-8" }
+                _ => ?
+            }
+            db.import_zoxide(source)?
+        }
+        _ => fail Fault { text: "unknown command ${cmd.fmt_quoted()} (for jumps, see shell setup in 'dragoon --help')" }
+    }
+    ""
+}
+
+/// Resolves the arguments of `add` and `remove`, dropping excluded directories.
+priv fn directories(args: [str], adding: bool) -> Vec<str> needs { std.sys.Fs, std.sys.Env } fails { Fault, std.sys.IoError } {
+    let home = std.sys.Env.var("HOME") ?? ""
+    let custom = std.sys.Env.var("DRAGOON_EXCLUDE_DIRS")
+    let patterns: Vec<str> = if custom is .Some(raw) && !raw.is_empty() { raw.split(":") } else { [] }
+    let physical = dragoon.paths.resolve_symlinks()
+    let out: Vec<str> = []
+    for arg in args {
+        if arg.is_empty() { fail Fault { text: "empty directory name" } }
+        let path = dragoon.paths.absolute(arg)?
+        if adding && custom.is_none() && path == home { continue }
+        if physical {
+            // A removed directory can still be forgotten by its recorded path.
+            path = if adding { dragoon.paths.physical(path)? } else { dragoon.paths.physical(path) ?? path.clone() }
+        }
+        if adding {
+            if excluded(path, patterns)? { continue }
+            if !(dragoon.paths.stat(path)?.kind is .Dir) { fail Fault { text: "${path.fmt_quoted()} is not a directory" } }
+        }
+        out.push(move path)
+    }
+    out
+}
+
+priv fn excluded(path: str, patterns: [str]) -> bool fails { Fault } {
+    for pattern in patterns {
+        let .Ok(hit) = try dragoon.paths.glob(pattern, path) else { fail Fault { text: "syntax error in pattern" } }
+        if hit { return true }
+    }
+    false
+}
+
+priv struct Flags {
+    list: bool = false
+    interactive: bool = false
+    score: bool = false
+    help: bool = false
+    query: dragoon.search.Query = dragoon.search.Query {}
+}
+
+/// Parses like Go's flag package: single or double dashes, `=value`, and
+/// parsing stops at the first word or `--`. Also accepts combined short flags
+/// like `-ls`.
+priv fn parse_flags(args: [str]) -> Flags fails { Fault } {
+    let flags = Flags {}
+    let i: u64 = 0
+    while i < args.len() {
+        let arg = args[i].clone()
+        if arg == "--" {
+            i += 1
+            break
+        }
+        if arg.len() < 2 || !arg.starts_with("-") { break }
+        i += 1
+        let body = if arg.starts_with("--") { arg[2..].clone() } else { arg[1..].clone() }
+        if body.is_empty() || body.starts_with("-") || body.starts_with("=") {
+            fail Fault { text: "bad flag syntax: $arg" }
+        }
+        if !arg.starts_with("--") && body.len() > 1 && is_combined(body) {
+            for c in body.chars() { set_flag(mut flags, std.text.from_scalar(c), true)? }
+            continue
+        }
+        let pair = body.split_once("=") ?? std.text.Pair { before: body.clone(), after: "" }
+        let has_value = body.contains("=")
+        let name = pair.before.clone()
+        if name == "base-dir" || name == "exclude" {
+            let value = pair.after.clone()
+            if !has_value {
+                if i == args.len() { fail Fault { text: "flag needs an argument: -$name" } }
+                value = args[i].clone()
+                i += 1
+            }
+            if name == "base-dir" { flags.query.base = value } else { flags.query.exclude = value }
+            continue
+        }
+        let on = if has_value { parse_bool(name, pair.after)? } else { true }
+        set_flag(mut flags, name, on)?
+    }
+    flags.query.words = args[i..].to_vec()
+    flags
+}
+
+priv fn is_combined(body: str) -> bool {
+    for c in body.chars() {
+        if !(c is 'i' | 'l' | 's' | 'a') { return false }
+    }
+    true
+}
+
+priv fn parse_bool(name: str, value: str) -> bool fails { Fault } {
+    match value {
+        "1" | "t" | "T" | "true" | "TRUE" | "True" => true
+        "0" | "f" | "F" | "false" | "FALSE" | "False" => false
+        _ => fail Fault { text: "invalid boolean value ${value.fmt_quoted()} for -$name" }
+    }
+}
+
+priv fn set_flag(mut flags: Flags, name: str, on: bool) fails { Fault } {
+    match name {
+        "l" | "list" => flags.list = on
+        "i" | "interactive" => flags.interactive = on
+        "a" | "all" => flags.query.all = on
+        "s" | "score" => flags.score = on
+        "h" | "help" => flags.help = on
+        _ => fail Fault { text: "flag provided but not defined: -$name" }
+    }
+}
+
+priv fn query(db: dragoon.store.Db, args: [str]) -> str needs { System } fails { Fault, std.sys.IoError } {
+    let flags = parse_flags(args)?
+    if flags.help { return HELP }
+    if flags.interactive && flags.list { fail Fault { text: "choose either --list or --interactive" } }
+    flags.query.base = query_dir(flags.query.base)?
+    flags.query.exclude = query_dir(flags.query.exclude)?
+    let rows = flags.query.rank(db.snapshot()?, unix_seconds())
+    if flags.interactive { return pick_and_exit(rows, flags.query.all, flags.score) }
+    let out: str = ""
+    for row in rows {
+        if !flags.query.all && !dragoon.paths.is_dir(row.path) { continue }
+        out.push(row_text(row, flags.score))
+        if !flags.list { return out }
+    }
+    if !flags.list { fail Fault { text: "no match found" } }
+    out
+}
+
+priv fn query_dir(dir: str) -> str needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
+    if dir.is_empty() { return "" }
+    let path = dragoon.paths.absolute(dir)?
+    if dragoon.paths.resolve_symlinks() { dragoon.paths.physical(path) ?? path.clone() } else { path }
+}
+
+priv fn row_text(row: dragoon.search.Row, with_score: bool) -> str {
+    if with_score { "${dragoon.picker.format_score(row.score, 6)} ${row.path}\n" } else { "${row.path}\n" }
+}
+
+/// Shows the picker while another thread checks directories. A check on a
+/// stalled mount can't be interrupted, so this exits the process instead of
+/// waiting for that thread to finish.
+priv fn pick_and_exit(rows: [dragoon.search.Row], all: bool, with_score: bool) -> str needs { System } {
+    let source: std.sync.Channel<dragoon.search.Row> = std.sync.Channel.new(256)
+    scope {
+        let checks = fork { dragoon.search.scan(rows, all, source) }
+        let status: u8 = try {
+            let row = dragoon.picker.pick(source)?
+            std.sys.Stdio.write_out(row_text(row, with_score))?
+            0
+        } catch {
+            Cancelled {} => CANCELLED
+            Fault { text } => complain(text)
+            std.sys.IoError { kind, path } => complain("$path: ${kind.message()}")
+        }
+        std.sys.Process.exit(status)
+        source.close()
+        std.tasks.Task.join_ok(move checks)
+    }
+    source.release()
+    ""
+}

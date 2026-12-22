@@ -1,0 +1,106 @@
+/// The controlling terminal in raw mode, with the signals that close the picker.
+namespace dragoon.terminal
+
+/// A 1024-bit descriptor set. macOS and glibc both lay it out as
+/// little-endian bits on the supported targets.
+@repr(C)
+pub struct FdSet {
+    bits: [u32; 32]
+}
+
+@derive(Copy)
+@repr(C)
+pub struct Timeval {
+    sec: i64
+    usec: i64
+}
+
+pub extern service Select {
+    fn select(nfds: i32, mut read: FdSet, write: Option<FdSet>, except: Option<FdSet>, mut timeout: Timeval) -> i32 fails { std.os.Errno } = "select";
+}
+
+pub linear struct Terminal {
+    priv fd: std.os.Fd
+    priv saved: std.sys.TtyMode
+    priv signals: std.sys.SignalWatcher
+}
+
+/// What a wait ended with.
+pub enum Input {
+    Bytes(std.bytes.Bytes)
+    /// Interrupt, hangup or terminate arrived.
+    Signal
+    Timeout
+}
+
+priv const ENTER_SCREEN: str = "\x1b[?1049h"
+priv const LEAVE_SCREEN: str = "\x1b[0m\x1b[?25h\x1b[?1049l"
+
+pub fn Terminal.open() -> Terminal needs { std.sys.Fs, std.sys.Tty, std.sys.Signals } fails { dragoon.Fault, std.sys.IoError } {
+    let fd = try { std.sys.Fs.open("/dev/tty", .ReadWrite)? } catch {
+        std.sys.IoError { kind, .. } => fail dragoon.Fault { text: "open controlling terminal: ${kind.message()}" }
+    }
+    errdefer std.sys.Fs.close_quiet(move fd)
+    let signals = std.sys.Signals.open([.Int, .Hup, .Term])?
+    errdefer close_signals(move signals)
+    let saved = std.sys.Tty.raw_mode(fd)?
+    errdefer restore(fd, saved)
+    std.sys.Fs.write_all(fd, ENTER_SCREEN)?
+    Terminal { fd: move fd, saved, signals: move signals }
+}
+
+/// Leaves the alternate screen and restores the terminal's settings.
+pub fn Terminal.close(move t: Terminal) needs { std.sys.Fs, std.sys.Tty, std.sys.Signals } {
+    let Terminal { fd, saved, signals } = move t
+    let _ = try std.sys.Fs.write_all(fd, LEAVE_SCREEN)
+    restore(fd, saved)
+    close_signals(move signals)
+    std.sys.Fs.close_quiet(move fd)
+}
+
+priv fn restore(fd: std.os.Fd, saved: std.sys.TtyMode) needs { std.sys.Tty } {
+    let _ = try std.sys.Tty.restore(fd, saved)
+}
+
+priv fn close_signals(move signals: std.sys.SignalWatcher) needs { std.sys.Signals } {
+    let _ = try std.sys.Signals.close(move signals)
+}
+
+pub fn Terminal.size(t: Terminal) -> std.sys.Winsize needs { std.sys.Tty } fails { std.sys.IoError } {
+    std.sys.Tty.winsize(t.fd)?
+}
+
+pub fn Terminal.write(t: Terminal, frame: [u8]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.write_all(t.fd, frame)?
+}
+
+/// Waits up to `timeout_ms` for a key or a signal.
+pub fn Terminal.read(t: Terminal, timeout_ms: i64) -> Input needs { std.sys.Fs, std.sys.Signals, Select } fails { std.sys.IoError } {
+    let tty = t.fd.borrow().raw_fd()
+    let watch = if std.sys.Signals.poll_fd(t.signals) is .Some(fd) { fd.raw_fd() } else { tty }
+    let ready = FdSet { bits: [0; 32] }
+    add(mut ready, tty)
+    add(mut ready, watch)
+    let timeout = Timeval { sec: timeout_ms / 1000, usec: timeout_ms % 1000 * 1000 }
+    let count = try { Select.select(std.num.max(tty, watch) + 1, mut ready, .None, .None, mut timeout)? } catch {
+        std.os.Errno { code } if code == std.os.EINTR => 0
+        std.os.Errno { code } => fail std.sys.io_of(code, "/dev/tty")
+    }
+    if std.sys.Signals.try_recv(t.signals)? is .Some(_) { return .Signal }
+    if count == 0 || !has(ready, tty) { return .Timeout }
+    let bytes = std.bytes.Bytes.with_capacity(256)
+    // End of input means the terminal went away.
+    if std.sys.Fs.read_some(t.fd, mut bytes)? == 0 { return .Signal }
+    .Bytes(move bytes)
+}
+
+priv fn add(mut set: FdSet, fd: i32) {
+    let n = fd.to_u64()
+    let bit: u32 = 1
+    set.bits[n / 32] |= bit << (n % 32).to_u32()
+}
+
+priv fn has(set: FdSet, fd: i32) -> bool {
+    let n = fd.to_u64()
+    (set.bits[n / 32] >> (n % 32).to_u32()) & 1 == 1
+}

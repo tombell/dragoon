@@ -1,0 +1,99 @@
+namespace dragoon.store
+
+priv fn show(entries: Vec<Entry>) -> str {
+    let out: str = ""
+    for e in entries { out.push("${e.path} ${e.rank.to_u64()} ${e.last}\n") }
+    out
+}
+
+test "visits, removal and rank changes" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        let db = Db { dir: "/home/data" }
+        assert db.snapshot()?.is_empty()
+        assert !std.sys.Fs.exists("/home/data")?
+        db.visit(["/b", "/a", "/a"], 1234)?
+        let invalid: Option<()> = try db.visit(["/a", "/invalid\npath"], 1234)
+        assert invalid.is_none()
+        assert show(db.snapshot()?) == "/a 2 1234\n/b 1 1234\n"
+        db.adjust("/a", 1.0)?
+        assert show(db.snapshot()?) == "/a 3 1234\n/b 1 1234\n"
+        db.adjust("/b", -1.0)?
+        db.remove(["/a", "/absent"])?
+        db.adjust("/a", 1.0)?
+        assert db.snapshot()?.is_empty()
+    }
+}
+
+test "import and age" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        let db = Db { dir: "/data" }
+        let fixture = "124\t0000001.00\t/c\n123\t0009999.00\t/a\tb\n"
+        for bad in ["${fixture}broken", "$fixture$fixture", "0\tNaN\t/a", "0\t1\trelative", "0\t1", "-1\t1\t/a", "1\t1\t/a\n\n"] {
+            let malformed: Option<()> = try db.import_zoxide(bad)
+            assert malformed.is_none()
+            assert db.snapshot()?.is_empty()
+        }
+        db.import_zoxide("\u{feff}$fixture")?
+        let occupied: Option<()> = try db.import_zoxide(fixture)
+        assert occupied.is_none()
+        assert show(db.snapshot()?) == "/a\tb 9999 123\n/c 1 124\n"
+        // The visit pushes the total over the limit, which drops the rank below one.
+        db.visit(["/a\tb"], 400)?
+        let aged = db.snapshot()?
+        assert aged.len() == 1
+        assert aged[0].rank > 8999.0 && aged[0].rank <= 9000.0
+    }
+}
+
+test "rejects damaged files without replacing them" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        let db = Db { dir: "/data" }
+        db.visit(["/a"], 1)?
+        let data = std.sys.Fs.read("/data/history.bin")?
+        data.truncate(data.len() - 1)
+        std.sys.Fs.write("/data/history.bin", data)?
+        let read: Option<Vec<Entry>> = try db.snapshot()
+        assert read.is_none()
+        let written: Option<()> = try db.visit(["/b"], 1)
+        assert written.is_none()
+        assert std.sys.Fs.read("/data/history.bin")? == data
+    }
+}
+
+test "a writer gives up while another holds the lock" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        let db = Db { dir: "/data" }
+        db.visit(["/a"], 1)?
+        {
+            let lock = std.sys.Fs.open("/data/history.bin.lock", .ReadWrite)?
+            defer std.sys.Fs.close_quiet(move lock)
+            std.sys.Fs.lock(lock, .Exclusive)?
+            let blocked: Option<()> = try db.visit(["/a"], 2)
+            assert blocked.is_none()
+        }
+        db.visit(["/a"], 3)?
+        assert show(db.snapshot()?) == "/a 2 3\n"
+    }
+}
+
+test "history files keep the layout shared with the Rust and Zig ports" {
+    let h = History { entries: [Entry { path: "/a", rank: 1.0, last: 258 }], total: 1.0 }
+    let want = b"dragoon1\x3f\xf0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\x02/a\x3f\xf0\0\0\0\0\0\0\0\0\0\0\0\0\x01\x02"
+    assert encode(h).view_of().eq(want)
+}
+
+test "the default location follows the environment" {
+    let cases: Vec<(Vec<(str, str)>, str)> = [
+        ([("DRAGOON_DATA_DIR", "/x/"), ("HOME", "/h")], "/x"),
+        ([("XDG_DATA_HOME", "/s"), ("HOME", "/h")], "/s/dragoon"),
+        ([("XDG_DATA_HOME", "relative"), ("HOME", "/h")], "/h/.local/share/dragoon"),
+    ]
+    for (vars, want) in cases {
+        provide { std.sys.Env.Fixed(std.sys.EnvMap.from(vars)?) } {
+            assert Db.default_location()?.dir == want
+        }
+    }
+    provide { std.sys.Env.Fixed(std.sys.EnvMap.from([("DRAGOON_DATA_DIR", "relative"), ("HOME", "/h")])?) } {
+        assert (try Db.default_location()).is_err()
+    }
+}

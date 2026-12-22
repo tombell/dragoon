@@ -1,0 +1,225 @@
+/// The picker's state: what each key does to it and how it looks. It never
+/// touches the terminal, so tests drive it directly.
+namespace dragoon.picker
+
+pub const MS: u64 = 1_000_000
+
+/// History edits available from `dragoon edit`.
+@derive(Copy, Eq, Show)
+pub enum Action { Reload, RankUp, RankDown, Remove }
+
+/// What a key asks the caller to do.
+@derive(Copy, Eq, Show)
+pub enum Step { Stay, Accept, Close, Cancel, Edit(Action) }
+
+pub struct Model {
+    pub rows: Vec<dragoon.search.Row> = []
+    /// Indexes of the rows that match the filter.
+    pub visible: Vec<u64> = []
+    pub filter: str = ""
+    pub cursor: u64 = 0
+    pub top: u64 = 0
+    pub editing: bool = false
+    pub loading: bool = false
+}
+
+pub fn Model.new(move rows: Vec<dragoon.search.Row>, editing: bool) -> Model {
+    let m = Model { rows: move rows, editing }
+    m.apply()
+    m
+}
+
+/// Filters every row again and returns to the top.
+pub fn Model.apply(mut m: Model) {
+    m.visible.clear()
+    m.cursor = 0
+    m.top = 0
+    m.filter_from(0)
+}
+
+/// Adds rows from `start` whose lowercase path contains every filter word. New
+/// rows always rank below existing ones, so filtering only the new suffix
+/// keeps the selection and scroll position.
+pub fn Model.filter_from(mut m: Model, start: u64) {
+    let terms = m.filter.lower().split_whitespace()
+    for i in start..m.rows.len() {
+        let path = if terms.is_empty() { "" } else { m.rows[i].path.lower() }
+        if terms.all({ term => path.contains(term) }) { m.visible.push(i) }
+    }
+}
+
+pub fn Model.absorb(mut m: Model, move more: Vec<dragoon.search.Row>) {
+    let start = m.rows.len()
+    m.rows.append_move(move more)
+    m.filter_from(start)
+}
+
+pub fn Model.selected(m: Model) -> Option<dragoon.search.Row> {
+    if m.visible.is_empty() { return .None }
+    .Some(m.rows[m.visible[m.cursor]].clone())
+}
+
+pub fn Model.press(mut m: Model, key: dragoon.keys.Key) -> Step {
+    let n = m.visible.len()
+    match key {
+        .Up => { if n > 0 { m.cursor = (m.cursor + n - 1) % n } }
+        .Down => { if n > 0 { m.cursor = (m.cursor + 1) % n } }
+        .Enter => { if !m.editing && n > 0 { return .Accept } }
+        .Escape => return if m.editing { .Close } else { .Cancel }
+        .Backspace => {
+            if !m.filter.is_empty() { m.filter = m.filter[..m.filter.char_start_before(m.filter.len())].clone() }
+            m.apply()
+        }
+        .Char(c) => {
+            if is_control(c) { return .Stay }
+            m.filter.push_scalar(c)
+            m.apply()
+        }
+        .Ctrl(c) => return m.control(c)
+    }
+    .Stay
+}
+
+pub fn Model.control(mut m: Model, c: u8) -> Step {
+    let action: Action = match c {
+        'c' => return .Cancel
+        'u' => {
+            m.filter = ""
+            m.apply()
+            return .Stay
+        }
+        'r' => .Reload
+        'w' => .RankUp
+        's' => .RankDown
+        'd' => .Remove
+        _ => return .Stay
+    }
+    if !m.editing || (action != .Reload && m.visible.is_empty()) { return .Stay }
+    .Edit(action)
+}
+
+/// Replaces the rows after an edit and keeps the same path selected.
+pub fn Model.refresh(mut m: Model, move rows: Vec<dragoon.search.Row>) {
+    let before = m.selected()
+    let cursor = m.cursor
+    m.rows = move rows
+    m.apply()
+    if m.visible.is_empty() { return }
+    m.cursor = std.num.min(cursor, m.visible.len() - 1)
+    let .Some(row) = before else { return }
+    for i in 0..m.visible.len() {
+        if m.rows[m.visible[i]].path == row.path {
+            m.cursor = i
+            return
+        }
+    }
+}
+
+pub fn Model.is_exhausted(m: Model) -> bool { !m.loading && m.rows.is_empty() }
+
+/// Waits for one row, then takes the others that are ready. Returns whether
+/// anything changed.
+pub fn Model.receive(mut m: Model, source: std.sync.Channel<dragoon.search.Row>, wait_ms: i64) -> bool {
+    match move source.recv_timeout(wait_ms.to_u64() * MS) {
+        .Ok(row) => {
+            let batch: Vec<dragoon.search.Row> = [move row]
+            let _ = source.drain(mut batch)
+            m.absorb(move batch)
+            true
+        }
+        .Err(e) => {
+            if e is .Timeout { return false }
+            m.loading = false
+            true
+        }
+    }
+}
+
+/// Renders a full frame as one string of escape sequences.
+pub fn Model.draw(mut m: Model, w: u64, h: u64) -> str {
+    let out = "\x1b[?25l"
+    if w == 0 || h == 0 { return out }
+    let title = "dragoon  ${m.visible.len()}/${m.rows.len()}"
+    if m.loading { title.push("  loading…") }
+    push_line(mut out, 1, "\x1b[1;38;5;14m", head(title, w))
+    let prompt = "› ${tail(m.filter, w.saturating_sub(3))}"
+    if h > 1 { push_line(mut out, 2, "", head(prompt, w)) }
+
+    let height = h.saturating_sub(3)
+    m.top = std.num.max(std.num.min(m.top, m.cursor), (m.cursor + 1).saturating_sub(height))
+    for y in 0..height {
+        let i = m.top + y
+        let style = if i == m.cursor && i < m.visible.len() { "\x1b[7m" } else { "" }
+        let line = if i < m.visible.len() {
+            row_line(m.rows[m.visible[i]], i == m.cursor, w)
+        } else if i == 0 && !m.loading {
+            "  No matches"
+        } else {
+            ""
+        }
+        push_line(mut out, y + 3, style, head(line, w))
+    }
+
+    let hint = if m.editing {
+        "^W +1   ^S -1   ^D remove   ^R reload   Esc done"
+    } else if m.visible.is_empty() {
+        "Esc cancel"
+    } else {
+        "↑↓ move   Enter jump   Esc cancel"
+    }
+    if h > 2 { push_line(mut out, h, "\x1b[2m", head(hint, w)) }
+    if h > 1 {
+        let column = std.num.min(w - 1, prompt.str_width()) + 1
+        out.push("\x1b[2;${column}H\x1b[?25h")
+    }
+    out
+}
+
+priv fn push_line(mut out: str, y: u64, style: str, text: str) {
+    out.push("\x1b[$y;1H$style$text\x1b[0m\x1b[K")
+}
+
+priv fn row_line(row: dragoon.search.Row, current: bool, w: u64) -> str {
+    let line = if current { "› " } else { "  " }
+    if w >= 24 { line.push("${format_score(row.score, 7)}  ") }
+    line.push(tail(row.path, w.saturating_sub(line.str_width())))
+    line
+}
+
+/// Formats like C's `%*.1f`, which rounds ties to even.
+pub fn format_score(score: f64, width: u64) -> str {
+    let text = std.text.fmt_f64_fixed_ties_even(score, 1)
+    "${" ".repeat(width.saturating_sub(text.len()))}$text"
+}
+
+priv fn is_control(c: u32) -> bool { c < 0x20 || (c >= 0x7f && c < 0xa0) }
+
+/// Clips from the left without splitting a grapheme or emitting control codes.
+priv fn tail(text: str, width: u64) -> str {
+    if width == 0 { return "" }
+    let clean: str = ""
+    for c in text.chars() { clean.push_scalar(if is_control(c) { 0xfffd } else { c }) }
+    let left = clean.str_width()
+    if left <= width { return clean }
+    let at: u64 = 0
+    while at < clean.len() {
+        let end = clean.next_grapheme(at)
+        left -= clean.str_width_range(at, end)
+        at = end
+        if left < width { return "…${clean[at..]}" }
+    }
+    ""
+}
+
+/// Clips from the right like a screen that ignores cells past its edge.
+priv fn head(text: str, width: u64) -> str {
+    let used: u64 = 0
+    let at: u64 = 0
+    while at < text.len() {
+        let end = text.next_grapheme(at)
+        used += text.str_width_range(at, end)
+        if used > width { return text[..at] }
+        at = end
+    }
+    text.clone()
+}

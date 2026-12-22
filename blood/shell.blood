@@ -1,0 +1,49 @@
+/// Emit functions that change the calling shell's directory.
+///
+/// The templates are shared with the Go build. They only use `{{range .}}`,
+/// `{{.}}`, `{{end}}` and `{{template "init.sh" .}}`, which `render` expands.
+namespace dragoon.shell
+
+priv const USAGE: str = "usage: dragoon init {fish|bash|zsh} [--cmd PREFIX]"
+priv const INCLUDE: str = r#"{{template "init.sh" .}}"#
+
+pub fn init(args: [str]) -> str fails { dragoon.Fault } {
+    if args.len() != 1 && (args.len() != 3 || args[1] != "--cmd") {
+        fail dragoon.Fault { text: USAGE }
+    }
+    let template: str = match args[0] {
+        "fish" => FISH
+        "bash" => BASH.replace(INCLUDE, SH)
+        "zsh" => ZSH.replace(INCLUDE, SH)
+        _ => fail dragoon.Fault { text: USAGE }
+    }
+    if args.len() == 1 { return render(template, ["d", "z"]) }
+    let name = args[2].clone()
+    if !is_identifier(name) || name == "dragoon" || name == "cd" {
+        fail dragoon.Fault { text: "invalid shortcut \"$name\"" }
+    }
+    render(template, [name])
+}
+
+priv fn is_identifier(name: str) -> bool {
+    let bytes: [u8] = name
+    if bytes.len() == 0 || std.text.is_ascii_digit(bytes[0]) { return false }
+    for b in bytes {
+        if !std.text.is_ascii_alnum(b) && b != '_' { return false }
+    }
+    true
+}
+
+/// Repeats the body of each `{{range .}}` for every prefix.
+priv fn render(template: str, prefixes: Vec<str>) -> str {
+    let parts = template.split("{{range .}}")
+    let out: str = parts[0].clone()
+    for i in 1..parts.len() {
+        let halves = parts[i].split("{{end}}")
+        for prefix in prefixes {
+            out.push(halves[0].replace("{{.}}", prefix))
+        }
+        out.push(halves[1])
+    }
+    out
+}

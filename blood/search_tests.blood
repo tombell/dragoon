@@ -1,0 +1,55 @@
+namespace dragoon.search
+
+priv fn entry(path: str, rank: f64, last: i64) -> dragoon.store.Entry {
+    dragoon.store.Entry { path: path.clone(), rank, last }
+}
+
+test "score boundaries" {
+    let now: i64 = 1_800_000_000
+    let cases: Vec<(i64, f64)> = [(-3600, 8.0), (3599, 8.0), (3600, 4.0), (86_399, 4.0), (86_400, 1.0), (604_800, 0.5)]
+    for (age, want) in cases {
+        assert score(entry("/", 2.0, now - age), now) == want
+    }
+}
+
+test "ordered words" {
+    let cases: Vec<(str, str, bool)> = [
+        ("/Work/API", "work api", true), ("/work/api/tests", "work api", false),
+        ("/work/api", "work/", true), ("/work/api/tests", "work/", false),
+        ("/foo/bar", "foo o bar", false), ("/foo/bar", "bar foo", false),
+        ("/foo/bar", "oo/ba", true), ("/foo/bar", "", true),
+        ("/work/ÉCOLE", "école", true),
+    ]
+    for (path, words, want) in cases {
+        assert matches(path, words.split_whitespace()) == want
+    }
+    assert matches("/foo/bar", [""])
+}
+
+test "query order, base and exclude" {
+    let rows: Vec<dragoon.store.Entry> = [
+        entry("/workshop/a", 50.0, 0), entry("/work/b", 1.0, 2), entry("/work/a", 1.0, 2),
+        entry("/work/c", 1.0, 3), entry("/work/d", 90.0, 0), entry("/tmp", 1.0, 0),
+    ]
+    let q = Query { base: "/work", exclude: "/work/d", all: true }
+    let got = q.rank(move rows, 1_800_000_000)
+    assert [row.path.clone() for row in got] == ["/work/c", "/work/a", "/work/b"]
+    assert got[0].score == 0.25
+    let root = Query { base: "/" }
+    assert root.rank([entry("/tmp", 1.0, 0)], 0).len() == 1
+}
+
+test "scan skips missing directories and closes the channel" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/here")?
+        std.sys.write_text("/file", "")?
+        let rows = [Row { path: "/gone", score: 3.0 }, Row { path: "/file", score: 2.0 }, Row { path: "/here", score: 1.0 }]
+        let some: std.sync.Channel<Row> = std.sync.Channel.new(8)
+        scan(rows, false, some)
+        assert some.is_closed()
+        assert [row.path.clone() for row in some.into_vec()] == ["/here"]
+        let every: std.sync.Channel<Row> = std.sync.Channel.new(8)
+        scan(rows, true, every)
+        assert every.into_vec().len() == 3
+    }
+}
