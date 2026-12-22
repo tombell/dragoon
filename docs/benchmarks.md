@@ -69,7 +69,7 @@ cargo bench --manifest-path rust/Cargo.toml --bench filter
 
 The loop uses Fish syntax. Unit tests run with `cargo test` in `rust/` and `zig build test` in `zig/`.
 
-[`blood/`](../blood) holds a [Blood](https://github.com/anomalyco/blood) port that has not been benchmarked. It reads and writes the same `history.bin`, and its picker loads rows in batches like the current Go picker. Blood is pre-alpha and is not in `mise.toml`, so install the toolchain version pinned in [`blood/package.blood`](../blood/package.blood) separately, then build and test it:
+[`blood/`](../blood) holds a [Blood](https://github.com/anomalyco/blood) port, measured [separately](#blood-results). It reads and writes the same `history.bin`, and its picker loads rows in batches like the current Go picker. Blood is pre-alpha and is not in `mise.toml`, so install the toolchain version pinned in [`blood/package.blood`](../blood/package.blood) separately, then build and test it:
 
 ```fish
 cd blood
@@ -77,6 +77,14 @@ blood build -o dragoon
 blood test
 cd ..
 env DRAGOON_TEST_BIN=$PWD/blood/dragoon go test -count=1 ./cmd/dragoon
+```
+
+Benchmark it with:
+
+```fish
+env DRAGOON_TEST_BIN=$PWD/blood/dragoon go test -run '^$' -bench '^BenchmarkCLI$' -benchtime=25x -count=5 ./cmd/dragoon
+cd blood
+blood bench --min-ms 300 --samples 5
 ```
 
 Run `blood/gen-templates.sh` after changing a shell template in `internal/shell/`. A unit test fails while the generated copy is stale.
@@ -116,3 +124,29 @@ This comparison predates the Go picker’s batched loading. The numbers come fro
 **Filtering.** All three builds allocate one lowercased copy per row. Rust and Zig both allocate 10,002 times and 350 KB per update, and Go allocates 10,001 times and 480 KB. Rust is about 3× faster than Zig. A profile of the Zig filter put about half its time in `std.mem.indexOf`. For haystacks under 52 bytes, Zig's standard library compares the needle at every offset. Go and Rust first scan for a candidate byte. The Zig port keeps the standard library search so the numbers reflect each language's standard library.
 
 **Writes.** With matching sync patterns, writes take about the same time in every build, because the two full syncs dominate each visit. Ranges overlap at 1,000 entries and at 10,000 with aging. At 100 entries both ports were faster than Go in every run: 10.1–14.0 ms against 15.2–18.3 ms. One possible cause is that the seeded bbolt file is small enough that each visit grows it, and bbolt syncs again when the file grows. At 9,999 entries without aging the order flips: both ports were slower in every run, 13.7–14.8 ms against 10.9–12.1 ms. bbolt rewrites only a few pages there, while the ports rewrite the whole file. With aging, bbolt rewrites every entry too and the gap closes.
+
+### Blood results
+
+These compare the Blood port with the Go build at `26296cf`, on an Apple M5 with Go 1.27.5 and Blood 0.0.19. Both pickers load rows in batches, so don't compare these numbers with the Rust and Zig table above. CLI numbers are medians of eight runs of 25 launches, alternating between the two builds. Filter numbers are medians of five samples of at least 300 ms.
+
+| Operation | Entries | Go | Blood |
+| --- | ---: | ---: | ---: |
+| Warm startup | | 2.89 ms | 1.87 ms |
+| First matching path | 100 | 2.71 ms | 1.87 ms |
+| | 1,000 | 3.22 ms | 2.22 ms |
+| | 10,000 | 6.82 ms | 3.53 ms |
+| First picker frame | 100 | 3.31 ms | 2.08 ms |
+| | 1,000 | 3.63 ms | 2.22 ms |
+| | 10,000 | 6.18 ms | 3.21 ms |
+| First picker frame with `--all` | 10,000 | 6.31 ms | 3.31 ms |
+| First matching path with missing volume | 10,000 | 11.60 ms | 7.65 ms |
+| First picker frame with missing volume | 10,000 | 10.87 ms | 7.40 ms |
+| Record a visit | 100 | 15.65 ms | 10.81 ms |
+| | 1,000 | 10.86 ms | 11.09 ms |
+| | 10,000, with aging | 13.91 ms | 11.97 ms |
+| | 9,999, without aging | 11.04 ms | 13.48 ms |
+| Filter an open picker | 100 | 5.82 µs | 3.00 µs |
+| | 1,000 | 57.33 µs | 29.99 µs |
+| | 10,000 | 597.12 µs | 306.39 µs |
+
+Blood is about 1 ms faster to start, which accounts for most of the gap at 100 and 1,000 entries. At 10,000 entries its queries and first frames take about half as long as Go's with local directories. Filtering is also about twice as fast. Writes are mixed, as with the other ports: the two builds use different storage formats and disk syncs dominate. Ranges overlap at 1,000 entries and at 9,999 without aging.
