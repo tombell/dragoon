@@ -69,6 +69,18 @@ cargo bench --manifest-path rust/Cargo.toml --bench filter
 
 The loop uses Fish syntax. Unit tests run with `cargo test` in `rust/` and `zig build test` in `zig/`.
 
+[`blood/`](../blood) holds a [Blood](https://github.com/anomalyco/blood) port that has not been benchmarked. It reads and writes the same `history.bin`, and its picker loads rows in batches like the current Go picker. Blood is pre-alpha and is not in `mise.toml`, so install the toolchain version pinned in [`blood/package.blood`](../blood/package.blood) separately, then build and test it:
+
+```fish
+cd blood
+blood build -o dragoon
+blood test
+cd ..
+env DRAGOON_TEST_BIN=$PWD/blood/dragoon go test -count=1 ./cmd/dragoon
+```
+
+Run `blood/gen-templates.sh` after changing a shell template in `internal/shell/`. A unit test fails while the generated copy is stale.
+
 ### Storage
 
 Both ports keep history in `history.bin`, separate from the Go build's `history.db`. Their stores ([Rust](../rust/src/store.rs), [Zig](../zig/src/store.zig)) sync like bbolt so that write timings compare the languages rather than the storage engines. bbolt syncs twice per commit: once after writing pages and once after writing its meta page. The ports write a new file and sync it. They then rename the file over the old one and sync the directory. None of the stores sync on open or close. Readers take no lock because the rename replaces the file atomically. Writers wait up to one second on `history.bin.lock`, polling every 50 ms like bbolt.
