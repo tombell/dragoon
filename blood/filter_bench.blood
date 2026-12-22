@@ -1,0 +1,21 @@
+/// Mirrors the Go build's BenchmarkFilter: two terms that keep one row in ten.
+namespace dragoon.picker
+
+priv fn filter(mut b: std.perf.Bencher, n: u64) -> u64 {
+    let rows: Vec<dragoon.search.Row> = Vec.with_capacity(n)
+    for i in 0..n {
+        let number = "$i"
+        let padded = "${"0".repeat(5 - number.len())}$number"
+        rows.push(dragoon.search.Row { path: "/home/dev/Work/team-${i % 10}/Project-$padded", score: 0.0 })
+    }
+    // Reuse the index vector like a keystroke after the first draw.
+    let m = Model.new(move rows, false)
+    m.filter = "team-3 project"
+    while b.step() { m.apply() }
+    assert(m.visible.len() == n / 10)
+    m.visible.len()
+}
+
+pub fn bench_filter_100(mut b: std.perf.Bencher) -> u64 { filter(mut b, 100) }
+pub fn bench_filter_1000(mut b: std.perf.Bencher) -> u64 { filter(mut b, 1000) }
+pub fn bench_filter_10000(mut b: std.perf.Bencher) -> u64 { filter(mut b, 10000) }

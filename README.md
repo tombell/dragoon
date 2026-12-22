@@ -105,6 +105,6 @@ go vet ./...
 
 The integration tests use temporary homes and pseudoterminals. Tests for each shell skip when that shell is unavailable.
 
-See [performance benchmarks](docs/benchmarks.md) for the baseline, reproduction commands and comparisons with the Rust and Zig ports in `rust/` and `zig/`. An unmeasured [Blood](https://github.com/anomalyco/blood) port lives in `blood/`. The [release instructions](docs/releasing.md) cover packaging and publishing.
+See [performance benchmarks](docs/benchmarks.md) for the baseline, reproduction commands and comparisons with the Rust, Zig and [Blood](https://github.com/anomalyco/blood) ports in `rust/`, `zig/` and `blood/`. The [release instructions](docs/releasing.md) cover packaging and publishing.
 
 The name comes from the Dragoon job in Final Fantasy and its Jump ability.
